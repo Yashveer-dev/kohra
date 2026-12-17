@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[agent,dev]" aws-cdk-lib constructs mangum
+
+      - name: Lint & run Cedar + Moto + CDK safety tests
+        run: |
+          ruff check src tests infra
+          pytest -v
+
+      - name: Typecheck & build Night-Board web console
+        working-directory: web
+        run: |
+          npm ci
+          npm run build

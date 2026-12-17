@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kohra"
+version = "0.1.0"
+description = "2 AM winter-fog rail junction connection survival & reroute engine on AWS (ap-south-1)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [
+  { name = "Yashveer Shukla" }
+]
+dependencies = [
+  "boto3>=1.35.0",
+  "fastapi>=0.115.0",
+  "uvicorn>=0.32.0",
+  "pydantic>=2.9.0",
+  "httpx>=0.27.0",
+]
+
+[project.optional-dependencies]
+agent = [
+  "strands-agents>=0.1.0",
+  "cedarpy>=0.2.0",
+]
+dev = [
+  "pytest>=8.3.0",
+  "pytest-asyncio>=0.24.0",
+  "moto[dynamodb,stepfunctions,sns,events,s3]>=5.0.0",
+  "ruff>=0.7.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
