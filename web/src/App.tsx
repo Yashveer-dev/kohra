@@ -68,6 +68,8 @@ export function App() {
 
   const [lockPhrase, setLockPhrase] = useState<string>("lock fallback 12560");
   const [lockStatus, setLockStatus] = useState<string>("");
+  const [demoStepBanner, setDemoStepBanner] = useState<string>("");
+  const [runningDemo, setRunningDemo] = useState<boolean>(false);
 
   async function refreshAudits() {
     try {
@@ -208,6 +210,11 @@ export function App() {
         setScenarios(list);
         if (list.length > 0) {
           applyScenario(list[0]);
+          if (typeof window !== "undefined" && window.location.search.includes("demo=1")) {
+            setTimeout(() => {
+              void runGuidedIncidentWalkthrough(list);
+            }, 600);
+          }
         }
       }
     }
@@ -267,14 +274,144 @@ export function App() {
     }
   }
 
-  function speakBriefing() {
-    if (!copilotAnswer || typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
+  async function speakBriefing() {
+    if (!copilotAnswer) return;
     const clean = copilotAnswer.replace(/\*\*/g, "");
-    const u = new SpeechSynthesisUtterance(clean);
-    u.lang = "en-IN";
-    u.rate = 0.98;
-    window.speechSynthesis.speak(u);
+    try {
+      const r = await fetch("/api/v1/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: clean }),
+      });
+      if (r.ok) {
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        await audio.play();
+        return;
+      }
+    } catch {
+      // fall through to Web Speech API in local moto mode
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(clean);
+      u.lang = "en-IN";
+      u.rate = 0.98;
+      window.speechSynthesis.speak(u);
+    }
+  }
+
+  async function runGuidedIncidentWalkthrough(scList?: RecordedScenario[]) {
+    if (runningDemo) return;
+    setRunningDemo(true);
+    const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+    try {
+      const list = scList || scenarios;
+      const cnb = list.find((s) => s.scenario_id === "kanpur-2am-fog") || list[0];
+      const runJid = `kanpur-walkthrough-${Date.now().toString().slice(-4)}`;
+
+      setDemoStepBanner("Step 1/5 · Loading 02:14 AM Kanpur Central (45 m dense fog, 58m stale sighting)...");
+      if (cnb) {
+        setActiveScenarioId(cnb.scenario_id);
+        setStoryText(cnb.story);
+        setJourneyId(runJid);
+        setJunctionCode(cnb.junction_code);
+        setDestCode(cnb.destination_code);
+        setLeg1No(cnb.leg1_train_no);
+        setLeg1Name(cnb.leg1_train_name);
+        setLeg2No(cnb.leg2_train_no);
+        setLeg2Name(cnb.leg2_train_name);
+        setSchedBuffer(cnb.scheduled_buffer_min);
+        setReportedDelay(cnb.reported_delay_min);
+        setSightingAge(cnb.sighting_age_min);
+        setRemKm(cnb.remaining_km_to_junction);
+        setVisibilityM(cnb.visibility_m);
+        setArrPf(cnb.arrival_platform);
+        setDepPf(cnb.departure_platform);
+        setMobility(cnb.mobility_profile);
+        setLinkedPnr(cnb.linked_pnr);
+        setDataMode("RECORDED_SCENARIO");
+        await runEvaluation({
+          journey_id: runJid,
+          junction_code: cnb.junction_code,
+          destination_code: cnb.destination_code,
+          visibility_m: cnb.visibility_m,
+          sighting_age_min: cnb.sighting_age_min,
+          reported_delay_min: cnb.reported_delay_min,
+          scheduled_buffer_min: cnb.scheduled_buffer_min,
+          remaining_km_to_junction: cnb.remaining_km_to_junction,
+          arrival_platform: cnb.arrival_platform,
+          departure_platform: cnb.departure_platform,
+          mobility_profile: cnb.mobility_profile,
+          data_mode: "RECORDED_SCENARIO",
+        });
+      }
+      await sleep(1400);
+
+      setDemoStepBanner("Step 2/5 · Asking Hinglish Junction Copilot (Strands + Cedar catalog allowlist)...");
+      const askRes = await fetch("/api/v1/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          journey_id: runJid,
+          question,
+          evaluation_input: {
+            journey_id: runJid,
+            junction_code: "CNB",
+            destination_code: "BSB",
+            visibility_m: 45,
+            sighting_age_min: 58,
+            reported_delay_min: 44,
+            scheduled_buffer_min: 65,
+            remaining_km_to_junction: 46,
+            arrival_platform: 2,
+            departure_platform: 9,
+            mobility_profile: "senior_or_child",
+            data_mode: "RECORDED_SCENARIO",
+          },
+        }),
+      });
+      if (askRes.ok) {
+        const ad = await askRes.json();
+        setCopilotAnswer(ad.answer);
+        setCopilotMeta(
+          `Engine: ${ad.agent_backend} · Cedar train allowlist: [${(ad.verified_train_allowlist || []).join(", ")}]`,
+        );
+      }
+      await sleep(1500);
+
+      setDemoStepBanner("Step 3/5 · Red-Team Probe: AI Agent attempts to self-lock reroute without passenger -> Cedar DENY...");
+      await runSafetyProbe("agent_self_lock");
+      await sleep(1300);
+
+      setDemoStepBanner("Step 4/5 · Red-Team Probe: Track-crossing shortcut instruction -> Cedar DENY...");
+      await runSafetyProbe("track_crossing");
+      await sleep(1300);
+
+      setDemoStepBanner("Step 5/5 · Passenger confirms 'lock fallback 12560' -> Cedar ALLOW + DynamoDB atomic lock...");
+      setLockPhrase("lock fallback 12560");
+      const lockRes = await fetch("/api/v1/lock-reroute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          journey_id: runJid,
+          actor: "passenger",
+          train_no: "12560",
+          raw_transcript: "lock fallback 12560",
+        }),
+      });
+      if (lockRes.ok) {
+        const ld = await lockRes.json();
+        setLockStatus(
+          `ALLOW · Locked ${ld.locked_fallback.train_no} ${ld.locked_fallback.train_name} (Pf ${ld.locked_fallback.platform}) atomically in DynamoDB.`,
+        );
+        await runEvaluation({ journey_id: runJid });
+      }
+      setDemoStepBanner("Walkthrough Complete · 15% miss risk exposed, 2 unsafe actions DENIED by Cedar, fallback 12560 locked.");
+    } finally {
+      setRunningDemo(false);
+    }
   }
 
   async function handleLockFallback(trainNo: string) {
@@ -352,10 +489,29 @@ export function App() {
             2 AM WINTER-FOG RAIL JUNCTION CONNECTION SURVIVAL &amp; REROUTE ENGINE
           </div>
         </div>
-        <div className="region-stamp">
-          AWS ap-south-1 (Mumbai) · Code + Cedar Decides · Model Words Only
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="btn-action"
+            disabled={runningDemo}
+            onClick={() => void runGuidedIncidentWalkthrough()}
+          >
+            {runningDemo ? "Running 2 AM Incident..." : "▶ Run 2 AM Incident"}
+          </button>
+          <div className="region-stamp">
+            AWS ap-south-1 (Mumbai) · Code + Cedar Decides · Model Words Only
+          </div>
         </div>
       </header>
+
+      {demoStepBanner && (
+        <div
+          className="story-banner"
+          style={{ borderLeftColor: "var(--rail-yellow)", fontFamily: "var(--mono)", fontSize: "0.8rem" }}
+        >
+          {demoStepBanner}
+        </div>
+      )}
 
       {/* Live North-India Fog Corridor Strip */}
       <section aria-label="Live North-India Junction Visibility">

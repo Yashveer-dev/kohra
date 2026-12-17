@@ -143,6 +143,14 @@ class KohraStack(Stack):
                 ],
             )
         )
+        self.api_fn.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="AllowPollyNeuralVoiceReadout",
+                effect=iam.Effect.ALLOW,
+                actions=["polly:SynthesizeSpeech"],
+                resources=["*"],
+            )
+        )
 
         fn_url = self.api_fn.add_function_url(
             auth_type=_lambda.FunctionUrlAuthType.NONE,

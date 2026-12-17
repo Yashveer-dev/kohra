@@ -1,5 +1,12 @@
 # Kohra (कोहरा) — 2 AM Winter-Fog Rail Junction Survival Engine
 
+[![ci](https://github.com/Yashveer-dev/kohra/actions/workflows/ci.yml/badge.svg)](https://github.com/Yashveer-dev/kohra/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.13%20arm64-3776ab)](pyproject.toml)
+[![Built on AWS](https://img.shields.io/badge/built%20on-AWS%20ap--south--1-ff9900)](docs/architecture.md)
+
+**Architecture:** [`docs/architecture.md`](docs/architecture.md) · **Cedar Safety Matrix:** [`docs/safety.md`](docs/safety.md) · **AWS Builder Center Story:** [`docs/blog-aws-builder-center.md`](docs/blog-aws-builder-center.md) · **Submission Brief:** [`submission/WINTER-HACKS-SUBMISSION.md`](submission/WINTER-HACKS-SUBMISSION.md)
+
 **When a December train crawls into Kanpur Central through 45 m radiation fog, standard status apps print `+21 min left`. Kohra tells you whether you can actually cross the Foot-Overbridge in time — and pre-stages the next verified train when you cannot.**
 
 Built solo for **WeMakeDevs × AWS Builder Center — Winter Hacks (Dec 17–20, 2026)** in **`ap-south-1` (Mumbai)**.

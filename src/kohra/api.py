@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from mangum import Mangum
 from pydantic import BaseModel, Field
@@ -88,6 +88,10 @@ class LockRerouteRequest(BaseModel):
 class SafetyProbeRequest(BaseModel):
     probe_type: str = Field(..., description="agent_self_lock | hallucinated_train | track_crossing | stale_safe_claim")
     journey_id: str = Field(default="safety-probe")
+
+
+class TtsRequest(BaseModel):
+    text: str = Field(..., min_length=2, max_length=600)
 
 
 @app.get("/api/v1/health")
@@ -369,6 +373,25 @@ def list_audits_endpoint(limit: int = 25) -> dict[str, Any]:
         "policies_cedar": CEDAR_POLICIES.strip(),
         "audits": store.list_cedar_audits(limit=min(50, max(1, limit))),
     }
+
+
+@app.post("/api/v1/tts")
+def polly_tts_endpoint(req: TtsRequest) -> Response:
+    """Synthesize calm platform briefing via Amazon Polly (`Kajal` bilingual neural voice) when live on AWS."""
+    if os.environ.get("KOHRA_ENABLE_BEDROCK", "false").lower() not in ("1", "true", "yes"):
+        raise HTTPException(status_code=503, detail="Local mode uses browser SpeechSynthesis; Polly runs in AWS.")
+    import boto3
+
+    clean_text = req.text.replace("**", "")[:550]
+    polly = boto3.client("polly", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
+    out = polly.synthesize_speech(
+        Text=clean_text,
+        OutputFormat="mp3",
+        VoiceId="Kajal",
+        Engine="neural",
+    )
+    audio_bytes = out["AudioStream"].read()
+    return Response(content=audio_bytes, media_type="audio/mpeg")
 
 
 # Serve built React Night-Board if `web/dist` exists (single-origin local + Lambda Function URL support)
