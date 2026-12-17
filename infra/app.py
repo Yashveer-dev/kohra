@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """CDK entrypoint for Kohra (Asia Pacific Mumbai — ap-south-1)."""
 
 from __future__ import annotations

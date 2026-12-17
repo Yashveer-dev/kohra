@@ -16,3 +16,7 @@ infra/cdk.out/
 !.env.example
 *.log
 .DS_Store
+video/*.mp4
+video/_build/
+cdk-outputs.json
+
