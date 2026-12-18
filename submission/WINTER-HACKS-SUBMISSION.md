@@ -13,6 +13,10 @@ Exposes hidden winter-fog connection misses across Indian rail junctions using l
 ## GitHub Repository URL
 `https://github.com/Yashveer-dev/kohra`
 
+## Demo Video URL (YouTube · Unlisted · 2m 48s · Verified Signed-Out Playback)
+`https://youtu.be/IQ8didPixwU`
+*(Full URL: `https://www.youtube.com/watch?v=IQ8didPixwU`)*
+
 ## AWS Builder Center Profile & Article
 - Profile: `https://builder.aws.com/community/@yvs22`
 - Technical Write-up: *(paste published URL of `docs/blog-aws-builder-center.md`)*
