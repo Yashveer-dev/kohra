@@ -930,7 +930,7 @@ export function App() {
             </div>
             {copilotAnswer && (
               <div className="copilot-reply">
-                <div>{copilotAnswer}</div>
+                <div>{copilotAnswer.replace(/\*\*/g, "")}</div>
                 <div
                   style={{
                     marginTop: 6,

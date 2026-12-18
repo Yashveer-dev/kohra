@@ -11,6 +11,16 @@
 
 Built solo for **WeMakeDevs × AWS Builder Center — Winter Hacks (Dec 17–20, 2026)** in **`ap-south-1` (Mumbai)**.
 
+![Kohra Night-Board — 02:14 AM Kanpur Central 45 m Dense Fog](docs/assets/night-board.png)
+
+<table><tr>
+<td><img src="docs/assets/cedar-safety.png" alt="Step Functions Trace & Live AWS Cedar Red-Team Denials" /></td>
+<td><img src="docs/assets/aws-architecture.png" alt="Kohra AWS ap-south-1 Architecture Blueprint" /></td>
+</tr><tr>
+<td align="center"><sub>Step Functions escalation trace, atomic DynamoDB lock &amp; live AWS Cedar red-team DENY probes</sub></td>
+<td align="center"><sub>AWS CDK v2 single-region stack in Mumbai (ap-south-1)</sub></td>
+</tr></table>
+
 ---
 
 ## The 2 AM winter problem

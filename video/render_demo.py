@@ -25,7 +25,7 @@ FFMPEG = shutil.which("ffmpeg") or str(
     Path.home()
     / "AppData/Local/Microsoft/WinGet/Packages/Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe/ffmpeg-9.1-full_build/bin/ffmpeg.exe"
 )
-FFPROBE = FFMPEG.replace("ffmpeg.exe", "ffprobe.exe")
+FFPROBE = shutil.which("ffprobe") or str(Path(FFMPEG).with_name("ffprobe.exe"))
 
 VOICE = "en-IN-PrabhatNeural"
 
@@ -34,40 +34,38 @@ SCENES = [
         "id": "s1_problem",
         "narration": (
             "It is 2:14 AM outside Kanpur Central in dense December fog. "
-            "Your first train is late, and a standard railway app subtracts a 44 minute reported delay from your 65 minute window, printing 21 minutes left. "
-            "Kohra exposes why that strands passengers on winter nights. "
-            "Because the last train sighting is 58 minutes stale inside 45 meter visibility, another 14 minutes of unreported fog crawl has accumulated. "
-            "And climbing two Foot-Overbridge spans from Platform 2 to Platform 9 with an elderly parent takes 16 minutes, turning a fake 21 minute buffer into a 9 minute deficit and a 5 percent survival chance."
+            "Standard train apps subtract a 44 minute reported delay from a 65 minute window and print 21 minutes left. "
+            "Kohra exposes why that strands passengers: the last sighting is 58 minutes stale inside 45 meter visibility, hiding 14 minutes of fog crawl. "
+            "Add a 16 minute Foot-Overbridge walk from Platform 2 to Platform 9 with an elderly parent, and that 21 minute buffer becomes a 9 minute deficit and a 5 percent survival chance."
         ),
     },
     {
         "id": "s2_live_weather_and_sliders",
         "narration": (
-            "Across the top corridor strip, an Amazon EventBridge rule triggers an ARM64 Python 3.13 Lambda every 15 minutes to cache live Open-Meteo visibility and dew-point spread for eight North-Indian junctions in DynamoDB. "
-            "On a clear morning at Ambala Cantt with a fresh 4 minute sighting and a cross-island Platform 3 to 4 walk, Kohra holds calm at 99 percent survival and suppresses panic alerts. "
-            "Judges can also drag the live visibility and sighting-staleness sliders to watch the proportional Time-Budget Ruler, asymmetric fog variance, and Foot-Overbridge cross-section respond in real time."
+            "Across the top strip, an Amazon EventBridge rule invokes a Graviton2 Python 3.13 Lambda every 15 minutes to cache live Open-Meteo visibility across eight Indian junctions in DynamoDB. "
+            "On a clear morning at Ambala Cantt with a 4 minute fresh sighting and a cross-island walk, Kohra holds at 99 percent survival and suppresses panic alerts. "
+            "Dragging visibility or sighting staleness updates the proportional Time-Budget Ruler and Foot-Overbridge SVG in real time."
         ),
     },
     {
         "id": "s3_copilot_and_atomic_lock",
         "narration": (
-            "In Kohra, deterministic code and AWS Cedar decide every number and action; the language model only words verified facts. "
-            "When a passenger asks our bilingual AWS Strands and Amazon Bedrock Nova copilot in Hinglish whether to run for Platform 9, it warns never to cross railway tracks, cites the verified onward train 12560 Shiv Ganga Express on Platform 4, and explains IRCTC linked versus unlinked PNR refund rules, with Amazon Polly voice readout. "
-            "Typing lock fallback 12560 passes Cedar transcript verification and writes an atomic single-lock in DynamoDB, while any duplicate retry is rejected with a 409 conditional conflict."
+            "In Kohra, deterministic code and AWS Cedar decide every number and action; the model only words verified facts. "
+            "Our bilingual AWS Strands and Amazon Bedrock Nova copilot warns never to cross railway tracks, recommends verified onward train 12560 Shiv Ganga Express on Platform 4, and explains IRCTC TDR rules with Amazon Polly voice readout. "
+            "Confirming lock fallback 12560 passes Cedar transcript checks and writes an atomic single-lock in DynamoDB, rejecting duplicate retries with a 409 conflict."
         ),
     },
     {
         "id": "s4_stepfunctions_and_cedar",
         "narration": (
-            "Every evaluation records an auditable AWS Step Functions escalation trace alongside an immutable AWS Cedar policy ledger in DynamoDB. "
-            "Four live Red-Team buttons let anyone test fail-closed denials right in the console: if the AI agent attempts to lock a ticket without the human passenger, if a model hallucinates an unverified train number, if text hints at crossing tracks, or if a sighting is over 90 minutes stale, Cedar immediately denies the action."
+            "Every evaluation records an AWS Step Functions escalation trace and an immutable Cedar audit ledger in DynamoDB. "
+            "Four live Red-Team buttons prove fail-closed safety: if the AI agent attempts a self-lock, hallucinates train 99401, hints at crossing tracks, or trusts a 115 minute stale sighting, AWS Cedar immediately returns DENY."
         ),
     },
     {
         "id": "s5_aws_architecture",
         "narration": (
-            "Provisioned in Mumbai ap-south-1 with AWS CDK v2, Kohra combines CloudFront and private S3, Graviton2 Lambda, single-table DynamoDB with Point-in-Time Recovery, Step Functions, Strands Agents on Bedrock, Amazon Polly, and eight fail-closed Cedar policies, verified by pytest, moto, and CDK template assertions. "
-            "Built solo for Winter Hacks to help winter travellers get home safely through the fog."
+            "Provisioned in Mumbai ap-south-1 with AWS CDK v2, Kohra unites CloudFront and private S3, ARM64 Lambda, single-table DynamoDB with Point-in-Time Recovery, Step Functions, Strands on Bedrock, Polly, and eight Cedar policies, backed by pytest, moto, and CDK safety assertions."
         ),
     },
 ]
@@ -96,8 +94,16 @@ async def _generate_tts() -> list[tuple[dict, Path, float]]:
     results = []
     for sc in SCENES:
         mp3_path = BUILD_DIR / f"{sc['id']}.mp3"
-        comm = edge_tts.Communicate(sc["narration"], VOICE, rate="+4%")
-        await comm.save(str(mp3_path))
+        if not mp3_path.exists() or mp3_path.stat().st_size < 1024:
+            for attempt in range(4):
+                try:
+                    comm = edge_tts.Communicate(sc["narration"], VOICE, rate="+6%")
+                    await comm.save(str(mp3_path))
+                    break
+                except Exception:
+                    if attempt == 3:
+                        raise
+                    await asyncio.sleep(1.5)
         dur = _audio_duration(mp3_path)
         results.append((sc, mp3_path, dur))
         print(f"TTS {sc['id']}: {dur:.2f}s")
@@ -188,8 +194,6 @@ def _encode_subshots_to_segment(shots: list[tuple[Path, float]], audio_mp3: Path
 
 
 def main() -> None:
-    if BUILD_DIR.exists():
-        shutil.rmtree(BUILD_DIR)
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
 
     tts_scenes = asyncio.run(_generate_tts())

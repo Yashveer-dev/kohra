@@ -12,7 +12,7 @@
       background: #090c10;
       color: #edf2f7;
       font-family: "IBM Plex Mono", monospace;
-      padding: 58px 76px;
+      padding: 56px 74px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -21,53 +21,53 @@
       display: flex;
       justify-content: space-between;
       align-items: flex-end;
+      gap: 40px;
       border-bottom: 4px solid #f2c94c;
       padding-bottom: 22px;
     }
     .plate {
+      display: inline-block;
       background: #f2c94c;
       color: #090c10;
       font-family: "Space Grotesk", sans-serif;
-      font-size: 38px;
+      font-size: 34px;
       font-weight: 700;
-      padding: 8px 22px;
+      padding: 7px 20px;
       letter-spacing: 0.05em;
     }
     .headline {
       font-family: "Space Grotesk", sans-serif;
-      font-size: 36px;
+      font-size: 30px;
       font-weight: 700;
       margin-top: 14px;
+      color: #edf2f7;
     }
     .region {
       border: 2px solid #334155;
       background: #0f141b;
       color: #f2c94c;
       padding: 12px 20px;
-      font-size: 20px;
+      font-size: 19px;
+      white-space: nowrap;
     }
     .grid {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
       gap: 24px;
-      margin: 28px 0;
+      margin: 24px 0;
     }
     .box {
       background: #0f141b;
       border: 2px solid #232d3b;
-      padding: 26px 28px;
+      padding: 25px 27px;
       display: flex;
       flex-direction: column;
       gap: 12px;
     }
-    .box.highlight {
-      border-color: #f2c94c;
-    }
-    .box.cedar {
-      border-color: #2ea043;
-    }
+    .box.highlight { border-color: #f2c94c; }
+    .box.cedar { border-color: #2ea043; }
     .tag {
-      font-size: 16px;
+      font-size: 15px;
       color: #f2c94c;
       text-transform: uppercase;
       letter-spacing: 0.06em;
@@ -75,14 +75,20 @@
     }
     .title {
       font-family: "Space Grotesk", sans-serif;
-      font-size: 27px;
+      font-size: 26px;
       font-weight: 700;
       color: #ffffff;
     }
     .desc {
-      font-size: 18px;
+      font-size: 17.5px;
       color: #b8c4d4;
-      line-height: 1.5;
+      line-height: 1.55;
+    }
+    code {
+      color: #f2c94c;
+      background: #141c26;
+      padding: 1px 6px;
+      font-size: 16.5px;
     }
     .footer {
       display: flex;
@@ -101,7 +107,7 @@
   <div class="top">
     <div>
       <span class="plate">KOHRA · कोहरा · WHERE AWS FITS</span>
-      <div class="headline">Code and AWS Cedar Decide Actions · The Model Only Words Verified Facts</div>
+      <div class="headline">Code &amp; AWS Cedar Decide Every Action · The Model Only Words Verified Facts</div>
     </div>
     <div class="region">AWS CDK v2 · ap-south-1 (Mumbai) · Python 3.13 arm64</div>
   </div>
@@ -111,8 +117,8 @@
       <div class="tag">01 · Edge &amp; Scheduled Harvest</div>
       <div class="title">CloudFront + Private S3 + EventBridge</div>
       <div class="desc">
-        • CloudFront HTTPS + OAC private S3 (`BLOCK_ALL`, HSTS, `DENY` frames)<br/>
-        • EventBridge 15-min rule warms live Open-Meteo visibility across 8 Indian junctions (`CNB`, `NDLS`, `PRYJ`, `DDU`, `AGC`, `LKO`, `UMB`, `BPL`)
+        • CloudFront HTTPS + OAC private S3 (<code>BLOCK_ALL</code>, HSTS, <code>DENY</code> frames)<br/>
+        • EventBridge 15-min rule caches live Open-Meteo visibility across 8 Indian junctions (<code>CNB</code>, <code>NDLS</code>, <code>PRYJ</code>, <code>DDU</code>, <code>AGC</code>, <code>LKO</code>, <code>UMB</code>, <code>BPL</code>)
       </div>
     </div>
 
@@ -129,12 +135,12 @@
 
     <div class="box cedar">
       <div class="tag">03 · Fail-Closed Policy Guard</div>
-      <div class="title">AWS Cedar (`cedarpy` · 8 Policies)</div>
+      <div class="title">AWS Cedar (<code>cedarpy</code> · 8 Policies)</div>
       <div class="desc">
-        • `forbid-track-crossing-always` &rarr; DENY<br/>
-        • `forbid-unverified-train` &rarr; DENY<br/>
-        • `forbid-agent-lock-reroute` &rarr; DENY<br/>
-        • `permit-passenger-lock-reroute` requires exact raw transcript match
+        • <code>forbid-track-crossing-always</code> &rarr; DENY<br/>
+        • <code>forbid-unverified-train</code> &rarr; DENY<br/>
+        • <code>forbid-agent-lock-reroute</code> &rarr; DENY<br/>
+        • <code>permit-passenger-lock-reroute</code> verifies raw transcript phrase
       </div>
     </div>
 
@@ -142,8 +148,8 @@
       <div class="tag">04 · Single-Table State &amp; Audit</div>
       <div class="title">Amazon DynamoDB (PITR + TTL)</div>
       <div class="desc">
-        • `WEATHER#*` (15m TTL), `JOURNEY#*` (7d TTL), `AUDIT#CEDAR` (14d TTL)<br/>
-        • Atomic `ConditionExpression` (`attribute_not_exists(locked_fallback)`) prevents double-lock race conditions
+        • <code>WEATHER#*</code> (15m TTL), <code>JOURNEY#*</code> (7d TTL), <code>AUDIT#CEDAR</code> (14d TTL)<br/>
+        • Atomic <code>ConditionExpression</code> prevents double-lock race conditions (HTTP 409)
       </div>
     </div>
 
@@ -151,9 +157,9 @@
       <div class="tag">05 · Bilingual Agent &amp; Voice</div>
       <div class="title">Strands SDK + Bedrock Nova + Polly</div>
       <div class="desc">
-        • AWS `Strands Agents SDK` on `Amazon Bedrock (Nova Lite)`<br/>
+        • AWS <code>Strands Agents SDK</code> on <code>Amazon Bedrock (Nova Lite)</code><br/>
         • Tool calls gated by Cedar; 5-digit numbers verified against railway catalog<br/>
-        • `Amazon Polly` (`Kajal` neural voice) platform briefing
+        • <code>Amazon Polly</code> (<code>Kajal</code> neural voice) platform briefing
       </div>
     </div>
 
@@ -162,8 +168,8 @@
       <div class="title">Step Functions + CloudWatch + SNS</div>
       <div class="desc">
         • AWS Step Functions Standard escalation state machine<br/>
-        • CloudWatch Alarms on Lambda `Errors` &amp; Step Functions `Failed` &rarr; SNS<br/>
-        • `8/8` `pytest` + `moto` + `aws_cdk.assertions` CI checks passing
+        • CloudWatch Alarms on Lambda <code>Errors</code> &amp; Step Functions <code>Failed</code> &rarr; SNS<br/>
+        • <code>8/8</code> <code>pytest</code> + <code>moto</code> + <code>aws_cdk.assertions</code> CI checks passing
       </div>
     </div>
   </div>
