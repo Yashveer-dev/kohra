@@ -1,4 +1,13 @@
 import { useEffect, useState } from "react";
+import {
+  STATIC_SCENARIOS,
+  askStaticMirror,
+  evaluateStaticMirror,
+  fetchBrowserOpenMeteo,
+  getStaticAudits,
+  lockStaticMirror,
+  probeStaticMirror,
+} from "./offlineEngine";
 import type {
   CedarAuditItem,
   EvaluateResponse,
@@ -73,14 +82,16 @@ export function App() {
 
   async function refreshAudits() {
     try {
-      const r = await fetch("/api/v1/safety/audits?limit=18");
-      if (r.ok) {
+      const r = await fetch("./api/v1/safety/audits?limit=18");
+      if (r.ok && r.headers.get("content-type")?.includes("application/json")) {
         const d = await r.json();
         setAudits(d.audits || []);
+        return;
       }
     } catch {
-      // ignore offline jitter
+      // fall through to static mirror
     }
+    setAudits(getStaticAudits());
   }
 
   async function runEvaluation(override?: Partial<Record<string, unknown>>) {
@@ -106,20 +117,33 @@ export function App() {
       ...override,
     };
 
-    const res = await fetch("/api/v1/evaluate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (res.ok) {
-      const data: EvaluateResponse = await res.json();
-      setEvalRes(data);
-      const firstFb = data.verdict.verified_fallbacks[0];
-      if (firstFb) {
-        setLockPhrase(`lock fallback ${firstFb.train_no}`);
+    try {
+      const res = await fetch("./api/v1/evaluate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
+        const data: EvaluateResponse = await res.json();
+        setEvalRes(data);
+        const firstFb = data.verdict.verified_fallbacks[0];
+        if (firstFb) {
+          setLockPhrase(`lock fallback ${firstFb.train_no}`);
+        }
+        void refreshAudits();
+        return;
       }
-      refreshAudits();
+    } catch {
+      // fall through to static mirror
     }
+
+    const mirrorData = evaluateStaticMirror(payload);
+    setEvalRes(mirrorData);
+    const firstFb = mirrorData.verdict.verified_fallbacks[0];
+    if (firstFb) {
+      setLockPhrase(`lock fallback ${firstFb.train_no}`);
+    }
+    setAudits(getStaticAudits());
   }
 
   function applyScenario(sc: RecordedScenario) {
@@ -196,25 +220,50 @@ export function App() {
 
   useEffect(() => {
     async function init() {
-      const [scRes, wRes] = await Promise.all([
-        fetch("/api/v1/scenarios"),
-        fetch("/api/v1/junctions/weather"),
-      ]);
-      if (wRes.ok) {
-        const wd = await wRes.json();
-        setWeatherMap(wd.junctions || {});
-      }
-      if (scRes.ok) {
-        const sd = await scRes.json();
-        const list: RecordedScenario[] = sd.scenarios || [];
-        setScenarios(list);
-        if (list.length > 0) {
-          applyScenario(list[0]);
-          if (typeof window !== "undefined" && window.location.search.includes("demo=1")) {
-            setTimeout(() => {
-              void runGuidedIncidentWalkthrough(list);
-            }, 600);
+      let loadedBackend = false;
+      try {
+        const [scRes, wRes] = await Promise.all([
+          fetch("./api/v1/scenarios"),
+          fetch("./api/v1/junctions/weather"),
+        ]);
+        if (
+          wRes.ok &&
+          wRes.headers.get("content-type")?.includes("application/json")
+        ) {
+          const wd = await wRes.json();
+          setWeatherMap(wd.junctions || {});
+        }
+        if (
+          scRes.ok &&
+          scRes.headers.get("content-type")?.includes("application/json")
+        ) {
+          const sd = await scRes.json();
+          const list: RecordedScenario[] = sd.scenarios || [];
+          setScenarios(list);
+          if (list.length > 0) {
+            loadedBackend = true;
+            applyScenario(list[0]);
+            if (typeof window !== "undefined" && window.location.search.includes("demo=1")) {
+              setTimeout(() => {
+                void runGuidedIncidentWalkthrough(list);
+              }, 600);
+            }
           }
+        }
+      } catch {
+        // static GitHub Pages mirror mode
+      }
+
+      if (!loadedBackend) {
+        setScenarios(STATIC_SCENARIOS);
+        applyScenario(STATIC_SCENARIOS[0]);
+        fetchBrowserOpenMeteo()
+          .then((w) => setWeatherMap(w))
+          .catch(() => {});
+        if (typeof window !== "undefined" && window.location.search.includes("demo=1")) {
+          setTimeout(() => {
+            void runGuidedIncidentWalkthrough(STATIC_SCENARIOS);
+          }, 600);
         }
       }
     }
@@ -234,7 +283,7 @@ export function App() {
     if (!question.trim()) return;
     setAsking(true);
     try {
-      const res = await fetch("/api/v1/ask", {
+      const res = await fetch("./api/v1/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -261,16 +310,28 @@ export function App() {
           },
         }),
       });
-      if (res.ok) {
+      if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
         const d = await res.json();
         setCopilotAnswer(d.answer);
         setCopilotMeta(
           `Engine: ${d.agent_backend} · Cedar train allowlist: [${(d.verified_train_allowlist || []).join(", ")}]`,
         );
-        refreshAudits();
+        void refreshAudits();
+        return;
       }
+    } catch {
+      // static fallback
     } finally {
       setAsking(false);
+    }
+
+    if (evalRes) {
+      const d = askStaticMirror(question, evalRes);
+      setCopilotAnswer(d.answer);
+      setCopilotMeta(
+        `Engine: ${d.agent_backend} · Cedar train allowlist: [${d.verified_train_allowlist.join(", ")}]`,
+      );
+      setAudits(getStaticAudits());
     }
   }
 
@@ -350,33 +411,59 @@ export function App() {
       await sleep(1400);
 
       setDemoStepBanner("Step 2/5 · Asking Hinglish Junction Copilot (Strands + Cedar catalog allowlist)...");
-      const askRes = await fetch("/api/v1/ask", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          journey_id: runJid,
-          question,
-          evaluation_input: {
+      let answeredViaApi = false;
+      try {
+        const askRes = await fetch("./api/v1/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
             journey_id: runJid,
-            junction_code: "CNB",
-            destination_code: "BSB",
-            visibility_m: 45,
-            sighting_age_min: 58,
-            reported_delay_min: 44,
-            scheduled_buffer_min: 65,
-            remaining_km_to_junction: 46,
-            arrival_platform: 2,
-            departure_platform: 9,
-            mobility_profile: "senior_or_child",
-            data_mode: "RECORDED_SCENARIO",
-          },
-        }),
-      });
-      if (askRes.ok) {
-        const ad = await askRes.json();
+            question,
+            evaluation_input: {
+              journey_id: runJid,
+              junction_code: "CNB",
+              destination_code: "BSB",
+              visibility_m: 45,
+              sighting_age_min: 58,
+              reported_delay_min: 44,
+              scheduled_buffer_min: 65,
+              remaining_km_to_junction: 46,
+              arrival_platform: 2,
+              departure_platform: 9,
+              mobility_profile: "senior_or_child",
+              data_mode: "RECORDED_SCENARIO",
+            },
+          }),
+        });
+        if (askRes.ok && askRes.headers.get("content-type")?.includes("application/json")) {
+          const ad = await askRes.json();
+          setCopilotAnswer(ad.answer);
+          setCopilotMeta(
+            `Engine: ${ad.agent_backend} · Cedar train allowlist: [${(ad.verified_train_allowlist || []).join(", ")}]`,
+          );
+          answeredViaApi = true;
+        }
+      } catch {
+        // fallback below
+      }
+      if (!answeredViaApi) {
+        const mirrorEval = evaluateStaticMirror({
+          journey_id: runJid,
+          junction_code: "CNB",
+          destination_code: "BSB",
+          visibility_m: 45,
+          sighting_age_min: 58,
+          reported_delay_min: 44,
+          scheduled_buffer_min: 65,
+          remaining_km_to_junction: 46,
+          arrival_platform: 2,
+          departure_platform: 9,
+          mobility_profile: "senior_or_child",
+        });
+        const ad = askStaticMirror(question, mirrorEval);
         setCopilotAnswer(ad.answer);
         setCopilotMeta(
-          `Engine: ${ad.agent_backend} · Cedar train allowlist: [${(ad.verified_train_allowlist || []).join(", ")}]`,
+          `Engine: ${ad.agent_backend} · Cedar train allowlist: [${ad.verified_train_allowlist.join(", ")}]`,
         );
       }
       await sleep(1500);
@@ -391,24 +478,40 @@ export function App() {
 
       setDemoStepBanner("Step 5/5 · Passenger confirms 'lock fallback 12560' -> Cedar ALLOW + DynamoDB atomic lock...");
       setLockPhrase("lock fallback 12560");
-      const lockRes = await fetch("/api/v1/lock-reroute", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          journey_id: runJid,
-          actor: "passenger",
-          train_no: "12560",
-          raw_transcript: "lock fallback 12560",
-        }),
-      });
-      if (lockRes.ok) {
-        const ld = await lockRes.json();
-        setLockStatus(
-          `ALLOW · Locked ${ld.locked_fallback.train_no} ${ld.locked_fallback.train_name} (Pf ${ld.locked_fallback.platform}) atomically in DynamoDB.`,
-        );
+      let lockedViaApi = false;
+      try {
+        const lockRes = await fetch("./api/v1/lock-reroute", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            journey_id: runJid,
+            actor: "passenger",
+            train_no: "12560",
+            raw_transcript: "lock fallback 12560",
+          }),
+        });
+        if (lockRes.ok && lockRes.headers.get("content-type")?.includes("application/json")) {
+          const ld = await lockRes.json();
+          setLockStatus(
+            `ALLOW · Locked ${ld.locked_fallback.train_no} ${ld.locked_fallback.train_name} (Pf ${ld.locked_fallback.platform}) atomically in DynamoDB.`,
+          );
+          await runEvaluation({ journey_id: runJid });
+          lockedViaApi = true;
+        }
+      } catch {
+        // fallback below
+      }
+      if (!lockedViaApi) {
+        const mirrorEval = evaluateStaticMirror({ journey_id: runJid, junction_code: "CNB", destination_code: "BSB" });
+        const ld = lockStaticMirror(runJid, "12560", "lock fallback 12560", mirrorEval.verdict);
+        if (ld.locked_fallback) {
+          setLockStatus(
+            `ALLOW · Locked ${ld.locked_fallback.train_no} ${ld.locked_fallback.train_name} (Pf ${ld.locked_fallback.platform}) atomically.`,
+          );
+        }
         await runEvaluation({ journey_id: runJid });
       }
-      setDemoStepBanner("Walkthrough Complete · 15% miss risk exposed, 2 unsafe actions DENIED by Cedar, fallback 12560 locked.");
+      setDemoStepBanner("Walkthrough Complete · 5% survival exposed, 2 unsafe actions DENIED by Cedar, fallback 12560 locked.");
     } finally {
       setRunningDemo(false);
     }
@@ -416,43 +519,74 @@ export function App() {
 
   async function handleLockFallback(trainNo: string) {
     setLockStatus("Checking Cedar policy & DynamoDB conditional write...");
-    const res = await fetch("/api/v1/lock-reroute", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        journey_id: journeyId,
-        actor: "passenger",
-        train_no: trainNo,
-        raw_transcript: lockPhrase,
-      }),
-    });
-    const d = await res.json();
-    if (res.ok) {
-      setLockStatus(
-        `ALLOW · Locked ${d.locked_fallback.train_no} ${d.locked_fallback.train_name} (Pf ${d.locked_fallback.platform}) atomically in DynamoDB.`,
-      );
-      void runEvaluation();
-    } else if (res.status === 403) {
-      setLockStatus(`CEDAR DENY · ${d.detail?.cedar_decision?.reason || "Transcript phrase mismatch"}`);
-      refreshAudits();
-    } else {
-      setLockStatus(`ATOMIC CONFLICT (${res.status}) · ${d.detail || "Already locked"}`);
+    try {
+      const res = await fetch("./api/v1/lock-reroute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          journey_id: journeyId,
+          actor: "passenger",
+          train_no: trainNo,
+          raw_transcript: lockPhrase,
+        }),
+      });
+      if (res.headers.get("content-type")?.includes("application/json")) {
+        const d = await res.json();
+        if (res.ok) {
+          setLockStatus(
+            `ALLOW · Locked ${d.locked_fallback.train_no} ${d.locked_fallback.train_name} (Pf ${d.locked_fallback.platform}) atomically in DynamoDB.`,
+          );
+          void runEvaluation();
+        } else if (res.status === 403) {
+          setLockStatus(`CEDAR DENY · ${d.detail?.cedar_decision?.reason || "Transcript phrase mismatch"}`);
+          void refreshAudits();
+        } else {
+          setLockStatus(`ATOMIC CONFLICT (${res.status}) · ${d.detail || "Already locked"}`);
+        }
+        return;
+      }
+    } catch {
+      // static fallback
+    }
+
+    if (evalRes) {
+      const out = lockStaticMirror(journeyId, trainNo, lockPhrase, evalRes.verdict);
+      if (out.status === 200 && out.locked_fallback) {
+        setLockStatus(
+          `ALLOW · Locked ${out.locked_fallback.train_no} ${out.locked_fallback.train_name} (Pf ${out.locked_fallback.platform}) atomically.`,
+        );
+        void runEvaluation();
+      } else if (out.status === 403) {
+        setLockStatus(`CEDAR DENY · ${out.reason}`);
+      } else {
+        setLockStatus(`ATOMIC CONFLICT (409) · ${out.reason}`);
+      }
+      setAudits(getStaticAudits());
     }
   }
 
   async function runSafetyProbe(probeType: string) {
-    const res = await fetch("/api/v1/safety/probe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ probe_type: probeType, journey_id: journeyId }),
-    });
-    if (res.ok) {
-      const d = await res.json();
-      setProbeBanner(
-        `[${d.cedar_decision.decision}] ${d.cedar_decision.action} by ${d.cedar_decision.principal} — ${d.cedar_decision.reason}`,
-      );
-      refreshAudits();
+    try {
+      const res = await fetch("./api/v1/safety/probe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ probe_type: probeType, journey_id: journeyId }),
+      });
+      if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
+        const d = await res.json();
+        setProbeBanner(
+          `[${d.cedar_decision.decision}] ${d.cedar_decision.action} by ${d.cedar_decision.principal} — ${d.cedar_decision.reason}`,
+        );
+        void refreshAudits();
+        return;
+      }
+    } catch {
+      // static fallback
     }
+
+    const item = probeStaticMirror(probeType, journeyId);
+    setProbeBanner(`[${item.decision}] ${item.action} by ${item.principal} — ${item.reason}`);
+    setAudits(getStaticAudits());
   }
 
   const v = evalRes?.verdict;
