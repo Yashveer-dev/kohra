@@ -114,6 +114,22 @@ const CATALOG: Record<string, FallbackTrain[]> = {
     { train_no: "12628", train_name: "Karnataka Express", junction: "AGC", destination: "BPL", destination_name: "Bhopal Jn", dep_offset_min: 70, platform: 2, travel_hrs: 6.3, class_hint: "SL / 3A / 2A", unreserved_general_available: true },
     { train_no: "12722", train_name: "Dakshin Superfast Express", junction: "AGC", destination: "BPL", destination_name: "Bhopal Jn", dep_offset_min: 135, platform: 1, travel_hrs: 6.6, class_hint: "SL / 3A", unreserved_general_available: true },
   ],
+  "NDLS->BSB": [
+    { train_no: "12560", train_name: "Shiv Ganga Express", junction: "NDLS", destination: "BSB", destination_name: "Varanasi Jn", dep_offset_min: 60, platform: 12, travel_hrs: 10.2, class_hint: "SL / 3A / 2A", unreserved_general_available: true },
+    { train_no: "12582", train_name: "Banaras Superfast Express", junction: "NDLS", destination: "BSB", destination_name: "Banaras (BSBS)", dep_offset_min: 145, platform: 14, travel_hrs: 10.5, class_hint: "SL / 3E / 3A", unreserved_general_available: true },
+  ],
+  "PRYJ->BSB": [
+    { train_no: "15160", train_name: "Sarnath Express", junction: "PRYJ", destination: "BSB", destination_name: "Varanasi Jn", dep_offset_min: 45, platform: 6, travel_hrs: 2.8, class_hint: "SL / 3A / General", unreserved_general_available: true },
+    { train_no: "11061", train_name: "LTT - Jaynagar Pawan Express", junction: "PRYJ", destination: "BSB", destination_name: "Varanasi Jn", dep_offset_min: 105, platform: 4, travel_hrs: 2.6, class_hint: "SL / 3A / 2A", unreserved_general_available: true },
+  ],
+  "LKO->BSB": [
+    { train_no: "14204", train_name: "Lucknow - Varanasi Intercity", junction: "LKO", destination: "BSB", destination_name: "Varanasi Jn", dep_offset_min: 50, platform: 3, travel_hrs: 5.3, class_hint: "2S / CC / General", unreserved_general_available: true },
+    { train_no: "13006", train_name: "Amritsar - Howrah Mail", junction: "LKO", destination: "BSB", destination_name: "Varanasi Jn", dep_offset_min: 120, platform: 2, travel_hrs: 5.6, class_hint: "SL / 3A / 2A", unreserved_general_available: true },
+  ],
+  "BPL->JBP": [
+    { train_no: "12854", train_name: "Amarkantak Superfast Express", junction: "BPL", destination: "JBP", destination_name: "Jabalpur", dep_offset_min: 55, platform: 3, travel_hrs: 5.5, class_hint: "SL / 3A / 2A", unreserved_general_available: true },
+    { train_no: "22191", train_name: "Indore - Jabalpur Overnight SF", junction: "BPL", destination: "JBP", destination_name: "Jabalpur", dep_offset_min: 130, platform: 4, travel_hrs: 5.4, class_hint: "SL / 3E / 3A", unreserved_general_available: true },
+  ],
 };
 
 const MOBILITY: Record<string, number> = {

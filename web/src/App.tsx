@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   STATIC_SCENARIOS,
   askStaticMirror,
@@ -15,42 +15,44 @@ import type {
   RecordedScenario,
 } from "./types";
 
-const JUNCTION_DEST_DEFAULT: Record<string, string> = {
-  CNB: "BSB",
-  DDU: "JBP",
-  UMB: "DLI",
-  AGC: "BPL",
-  NDLS: "BSB",
-  PRYJ: "BSB",
-  LKO: "BSB",
-  BPL: "JBP",
+type Lang = "en" | "hi";
+type MobileTab = "guide" | "ticket" | "ask";
+
+const STATION_META: Record<
+  string,
+  { en: string; hi: string; platforms: number; dest: string; destEn: string; destHi: string }
+> = {
+  CNB: { en: "Kanpur Central", hi: "कानपुर सेंट्रल", platforms: 10, dest: "BSB", destEn: "Varanasi", destHi: "वाराणसी" },
+  NDLS: { en: "New Delhi", hi: "नई दिल्ली", platforms: 16, dest: "BSB", destEn: "Varanasi", destHi: "वाराणसी" },
+  PRYJ: { en: "Prayagraj Jn", hi: "प्रयागराज जं", platforms: 10, dest: "BSB", destEn: "Varanasi", destHi: "वाराणसी" },
+  DDU: { en: "Mughalsarai (DDU)", hi: "दीन दयाल उपाध्याय जं", platforms: 8, dest: "JBP", destEn: "Jabalpur", destHi: "जबलपुर" },
+  AGC: { en: "Agra Cantt", hi: "आगरा कैंट", platforms: 6, dest: "BPL", destEn: "Bhopal", destHi: "भोपाल" },
+  LKO: { en: "Lucknow Charbagh", hi: "लखनऊ चारबाग", platforms: 9, dest: "BSB", destEn: "Varanasi", destHi: "वाराणसी" },
+  UMB: { en: "Ambala Cantt", hi: "अंबाला कैंट", platforms: 7, dest: "DLI", destEn: "Delhi", destHi: "दिल्ली" },
+  BPL: { en: "Bhopal Jn", hi: "भोपाल जंक्शन", platforms: 6, dest: "JBP", destEn: "Jabalpur", destHi: "जबलपुर" },
 };
 
-const JUNCTION_PLATFORMS: Record<string, number> = {
-  CNB: 10,
-  NDLS: 16,
-  PRYJ: 10,
-  DDU: 8,
-  AGC: 6,
-  LKO: 9,
-  UMB: 7,
-  BPL: 6,
+const QUICK_TRIPS: Record<string, { en: string; hi: string }> = {
+  "kanpur-2am-fog": { en: "Kanpur · 2 AM Fog", hi: "कानपुर · रात 2 बजे कोहरा" },
+  "ddu-trunk-stale": { en: "Mughalsarai · Heavy Bags", hi: "मुगलसराय · भारी सामान" },
+  "ambala-morning-clear": { en: "Ambala · Clear Morning", hi: "अंबाला · साफ सुबह" },
 };
 
 export function App() {
+  const [lang, setLang] = useState<Lang>("en");
+  const [mobileTab, setMobileTab] = useState<MobileTab>("guide");
   const [scenarios, setScenarios] = useState<RecordedScenario[]>([]);
   const [weatherMap, setWeatherMap] = useState<Record<string, JunctionWeather>>({});
-  const [activeScenarioId, setActiveScenarioId] = useState<string>("kanpur-2am-fog");
-  const [storyText, setStoryText] = useState<string>("");
+  const [activeTripId, setActiveTripId] = useState<string>("kanpur-2am-fog");
 
-  // Working telemetry inputs
+  // Journey state
   const [journeyId, setJourneyId] = useState<string>("kanpur-2am-fog");
   const [junctionCode, setJunctionCode] = useState<string>("CNB");
   const [destCode, setDestCode] = useState<string>("BSB");
   const [leg1No, setLeg1No] = useState<string>("12452");
   const [leg1Name, setLeg1Name] = useState<string>("Shram Shakti Express");
   const [leg2No, setLeg2No] = useState<string>("12562");
-  const [leg2Name, setLeg2Name] = useState<string>("Swatantrata Senani Express");
+  const [leg2Name, setLeg2Name] = useState<string>("Swatantrata Senani Exp");
   const [schedBuffer, setSchedBuffer] = useState<number>(65);
   const [reportedDelay, setReportedDelay] = useState<number>(44);
   const [sightingAge, setSightingAge] = useState<number>(58);
@@ -62,34 +64,35 @@ export function App() {
   const [linkedPnr, setLinkedPnr] = useState<boolean>(false);
   const [dataMode, setDataMode] = useState<string>("RECORDED_SCENARIO");
 
-  // Outputs
+  // Verdict & passenger actions
   const [evalRes, setEvalRes] = useState<EvaluateResponse | null>(null);
+  const [savedTrainNo, setSavedTrainNo] = useState<string | null>(null);
+  const [speaking, setSpeaking] = useState<boolean>(false);
+
+  // Voice & question helper
+  const [question, setQuestion] = useState<string>("");
+  const [replyText, setReplyText] = useState<string>("");
+  const [asking, setAsking] = useState<boolean>(false);
+  const [listeningMic, setListeningMic] = useState<boolean>(false);
+
+  // Discreet judge modal (hidden from everyday passengers)
+  const [judgeModalOpen, setJudgeModalOpen] = useState<boolean>(false);
   const [audits, setAudits] = useState<CedarAuditItem[]>([]);
   const [probeBanner, setProbeBanner] = useState<string>("");
-
-  // Copilot & atomic lock state
-  const [question, setQuestion] = useState<string>(
-    "Mummy saath hain, Kanpur pe app 21 min dikha raha hai — Pf 2 se Pf 9 bhaagun ya agli train loon?",
-  );
-  const [copilotAnswer, setCopilotAnswer] = useState<string>("");
-  const [copilotMeta, setCopilotMeta] = useState<string>("");
-  const [asking, setAsking] = useState<boolean>(false);
-
-  const [lockPhrase, setLockPhrase] = useState<string>("lock fallback 12560");
-  const [lockStatus, setLockStatus] = useState<string>("");
-  const [demoStepBanner, setDemoStepBanner] = useState<string>("");
-  const [runningDemo, setRunningDemo] = useState<boolean>(false);
+  const hasBackendRef = useRef<boolean | null>(null);
 
   async function refreshAudits() {
-    try {
-      const r = await fetch("./api/v1/safety/audits?limit=18");
-      if (r.ok && r.headers.get("content-type")?.includes("application/json")) {
-        const d = await r.json();
-        setAudits(d.audits || []);
-        return;
+    if (hasBackendRef.current !== false) {
+      try {
+        const r = await fetch("./api/v1/safety/audits?limit=10");
+        if (r.ok && r.headers.get("content-type")?.includes("application/json")) {
+          const d = await r.json();
+          setAudits(d.audits || []);
+          return;
+        }
+      } catch {
+        // static mirror
       }
-    } catch {
-      // fall through to static mirror
     }
     setAudits(getStaticAudits());
   }
@@ -117,39 +120,35 @@ export function App() {
       ...override,
     };
 
-    try {
-      const res = await fetch("./api/v1/evaluate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
-        const data: EvaluateResponse = await res.json();
-        setEvalRes(data);
-        const firstFb = data.verdict.verified_fallbacks[0];
-        if (firstFb) {
-          setLockPhrase(`lock fallback ${firstFb.train_no}`);
+    if (hasBackendRef.current === true) {
+      try {
+        const res = await fetch("./api/v1/evaluate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
+          const data: EvaluateResponse = await res.json();
+          setEvalRes(data);
+          if (data.locked_fallback) setSavedTrainNo(data.locked_fallback.train_no);
+          void refreshAudits();
+          return;
         }
-        void refreshAudits();
-        return;
+      } catch {
+        // static mirror
       }
-    } catch {
-      // fall through to static mirror
     }
 
     const mirrorData = evaluateStaticMirror(payload);
     setEvalRes(mirrorData);
-    const firstFb = mirrorData.verdict.verified_fallbacks[0];
-    if (firstFb) {
-      setLockPhrase(`lock fallback ${firstFb.train_no}`);
-    }
+    if (mirrorData.locked_fallback) setSavedTrainNo(mirrorData.locked_fallback.train_no);
     setAudits(getStaticAudits());
   }
 
   function applyScenario(sc: RecordedScenario) {
-    setActiveScenarioId(sc.scenario_id);
-    setStoryText(sc.story);
-    setJourneyId(sc.scenario_id);
+    const freshJid = `${sc.scenario_id}-${Date.now().toString().slice(-4)}`;
+    setActiveTripId(sc.scenario_id);
+    setJourneyId(freshJid);
     setJunctionCode(sc.junction_code);
     setDestCode(sc.destination_code);
     setLeg1No(sc.leg1_train_no);
@@ -166,11 +165,11 @@ export function App() {
     setMobility(sc.mobility_profile);
     setLinkedPnr(sc.linked_pnr);
     setDataMode("RECORDED_SCENARIO");
-    setLockStatus("");
-    setCopilotAnswer("");
+    setSavedTrainNo(null);
+    setReplyText("");
 
     void runEvaluation({
-      journey_id: sc.scenario_id,
+      journey_id: freshJid,
       junction_code: sc.junction_code,
       destination_code: sc.destination_code,
       leg1_train_no: sc.leg1_train_no,
@@ -190,31 +189,34 @@ export function App() {
     });
   }
 
-  function switchToLiveJunction(code: string) {
+  function selectStationLive(code: string) {
+    const meta = STATION_META[code] || STATION_META.CNB;
     const w = weatherMap[code];
-    const vis = w ? w.visibility_m : 1000;
-    const dst = JUNCTION_DEST_DEFAULT[code] || "BSB";
-    const maxPf = JUNCTION_PLATFORMS[code] || 6;
-    const nextDep = Math.min(maxPf, 6);
-    setActiveScenarioId(`live-${code}`);
-    setJourneyId(`live-${code.toLowerCase()}`);
+    const vis = w ? w.visibility_m : 1200;
+    const nextArr = Math.min(arrPf, meta.platforms);
+    const nextDep = Math.min(depPf > meta.platforms ? meta.platforms : depPf, meta.platforms);
+    const jid = `live-${code.toLowerCase()}-${Date.now().toString().slice(-3)}`;
+
+    setActiveTripId(`live-${code}`);
+    setJourneyId(jid);
     setJunctionCode(code);
-    setDestCode(dst);
+    setDestCode(meta.dest);
     setVisibilityM(vis);
-    setArrPf(1);
-    setDepPf(nextDep);
-    setDataMode(w ? w.data_mode : "LIVE_OPEN_METEO");
-    setStoryText(
-      `Live meteorological telemetry at ${w?.junction_name || code} (${w?.visibility_m ?? vis} m visibility, temp ${w?.temp_c ?? "--"}°C, dew point ${w?.dew_point_c ?? "--"}°C) fetched via Open-Meteo into DynamoDB.`,
-    );
+    setSightingAge(10);
+    setArrPf(nextArr);
+    setDepPf(nextDep === nextArr ? Math.min(meta.platforms, nextArr + 2) : nextDep);
+    setDataMode("LIVE_OPEN_METEO");
+    setSavedTrainNo(null);
+
     void runEvaluation({
-      journey_id: `live-${code.toLowerCase()}`,
+      journey_id: jid,
       junction_code: code,
-      destination_code: dst,
+      destination_code: meta.dest,
       visibility_m: vis,
-      arrival_platform: 1,
-      departure_platform: nextDep,
-      data_mode: w ? w.data_mode : "LIVE_OPEN_METEO",
+      sighting_age_min: 10,
+      arrival_platform: nextArr,
+      departure_platform: nextDep === nextArr ? Math.min(meta.platforms, nextArr + 2) : nextDep,
+      data_mode: "LIVE_OPEN_METEO",
     });
   }
 
@@ -226,44 +228,35 @@ export function App() {
           fetch("./api/v1/scenarios"),
           fetch("./api/v1/junctions/weather"),
         ]);
-        if (
-          wRes.ok &&
-          wRes.headers.get("content-type")?.includes("application/json")
-        ) {
+        if (wRes.ok && wRes.headers.get("content-type")?.includes("application/json")) {
           const wd = await wRes.json();
           setWeatherMap(wd.junctions || {});
         }
-        if (
-          scRes.ok &&
-          scRes.headers.get("content-type")?.includes("application/json")
-        ) {
+        if (scRes.ok && scRes.headers.get("content-type")?.includes("application/json")) {
           const sd = await scRes.json();
           const list: RecordedScenario[] = sd.scenarios || [];
-          setScenarios(list);
           if (list.length > 0) {
             loadedBackend = true;
+            hasBackendRef.current = true;
+            setScenarios(list);
             applyScenario(list[0]);
-            if (typeof window !== "undefined" && window.location.search.includes("demo=1")) {
-              setTimeout(() => {
-                void runGuidedIncidentWalkthrough(list);
-              }, 600);
-            }
           }
         }
       } catch {
-        // static GitHub Pages mirror mode
+        // static mirror
       }
-
       if (!loadedBackend) {
+        hasBackendRef.current = false;
         setScenarios(STATIC_SCENARIOS);
         applyScenario(STATIC_SCENARIOS[0]);
         fetchBrowserOpenMeteo()
           .then((w) => setWeatherMap(w))
           .catch(() => {});
-        if (typeof window !== "undefined" && window.location.search.includes("demo=1")) {
-          setTimeout(() => {
-            void runGuidedIncidentWalkthrough(STATIC_SCENARIOS);
-          }, 600);
+      }
+
+      if (typeof window !== "undefined") {
+        if (window.location.search.includes("judge=1") || window.location.search.includes("demo=1")) {
+          setJudgeModalOpen(true);
         }
       }
     }
@@ -274,13 +267,158 @@ export function App() {
   useEffect(() => {
     const t = setTimeout(() => {
       void runEvaluation();
-    }, 160);
+    }, 120);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [schedBuffer, reportedDelay, sightingAge, remKm, visibilityM, arrPf, depPf, mobility, linkedPnr]);
 
-  async function handleAsk() {
-    if (!question.trim()) return;
+  const v = evalRes?.verdict;
+  const stationInfo = STATION_META[junctionCode] || STATION_META.CNB;
+  const maxPf = stationInfo.platforms;
+
+  const tone: "danger" | "warn" | "safe" = !v
+    ? "safe"
+    : v.state === "HIGH_MISS_RISK" ||
+        v.state === "MISSED_REROUTE_ACTIVE" ||
+        v.state === "TELEMETRY_UNTRUSTED"
+      ? "danger"
+      : v.state === "BUFFER_SHRINKING"
+        ? "warn"
+        : "safe";
+
+  const activeBackup =
+    v?.verified_fallbacks.find((f) => f.train_no === savedTrainNo) ||
+    v?.verified_fallbacks[0];
+
+  const humanCopy = (() => {
+    if (!v) return { pill: "", headline: "", sub: "" };
+
+    if (v.state === "TELEMETRY_UNTRUSTED") {
+      return lang === "hi"
+        ? {
+            pill: "सावधान · पुराना लोकेशन अपडेट",
+            headline: "ऐप के समय पर भरोसा न करें — ट्रेन अपडेट पुराना है",
+            sub: `पिछली लोकेशन ${sightingAge} मिनट पहले मिली थी। सीढ़ियों पर न दौड़ें और अगली ट्रेन तैयार रखें।`,
+          }
+        : {
+            pill: "Old train location",
+            headline: "Do not trust the app timer — location update is too old",
+            sub: `Last station sighting was ${sightingAge} min ago. Walk safely on the bridge and keep a backup train ready.`,
+          };
+    }
+
+    if (tone === "danger") {
+      const shortBy = Math.max(1, Math.abs(Math.round(v.expected_usable_margin_min)));
+      return lang === "hi"
+        ? {
+            pill: "दौड़िए मत · छूटने का खतरा",
+            headline: "सीढ़ियों पर दौड़िए मत — यह ट्रेन छूट सकती है",
+            sub: activeBackup
+              ? `कोहरे और पुल से चलने में ज्यादा समय लगेगा (${shortBy} मिनट कम पड़ेंगे)। आराम से प्लेटफॉर्म ${activeBackup.platform} पर अगली ट्रेन ${activeBackup.train_no} ${activeBackup.train_name} पकड़ें।`
+              : `कोहरे और पुल पार करने में ${shortBy} मिनट कम पड़ेंगे। प्लेटफॉर्म 1 पूछताछ खिड़की से अगली ट्रेन देखें।`,
+          }
+        : {
+            pill: "Do not run · High miss risk",
+            headline: "Do not rush the stairs — this train will likely leave",
+            sub: activeBackup
+              ? `Fog slowdown and the bridge walk leave you ${shortBy} min short. Walk calmly to Platform ${activeBackup.platform} for ${activeBackup.train_no} ${activeBackup.train_name}.`
+              : `Fog slowdown and the bridge walk leave you ${shortBy} min short. Check Platform 1 enquiry for the next train.`,
+          };
+    }
+
+    if (tone === "warn") {
+      return lang === "hi"
+        ? {
+            pill: "समय कम है · तैयार रहें",
+            headline: "ट्रेन मिल सकती है — अभी कोच के गेट के पास आ जाएँ",
+            sub: `स्टेशन आने से पहले सामान लेकर गेट पर तैयार रहें और सीधे पुल (FOB) से प्लेटफॉर्म ${depPf} पर जाएँ।`,
+          }
+        : {
+            pill: "Tight transfer · Get ready",
+            headline: "You can catch it — move near the coach door now",
+            sub: `Stand ready with your bags before arrival and take the overhead bridge straight to Platform ${depPf}.`,
+          };
+    }
+
+    const spare = Math.max(1, Math.round(v.expected_usable_margin_min));
+    return lang === "hi"
+      ? {
+          pill: "आराम से मिलेगी",
+          headline: "पर्याप्त समय है — बिना दौड़े पुल से जाएँ",
+          sub: `पुल पार करने के बाद भी आपके पास लगभग ${spare} मिनट का अतिरिक्त समय बचेगा।`,
+        }
+      : {
+          pill: "Safe connection",
+          headline: "Plenty of time — walk calmly across the bridge",
+          sub: `Even after walking across the overhead bridge to Platform ${depPf}, you have about ${spare} min to spare.`,
+        };
+  })();
+
+  async function speakText(text: string) {
+    if (typeof window === "undefined") return;
+    setSpeaking(true);
+    try {
+      const r = await fetch("./api/v1/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (r.ok && r.headers.get("content-type")?.includes("audio")) {
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.onended = () => setSpeaking(false);
+        await audio.play();
+        return;
+      }
+    } catch {
+      // browser speech synthesis fallback
+    }
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = lang === "hi" ? "hi-IN" : "en-IN";
+      u.rate = 0.95;
+      u.onend = () => setSpeaking(false);
+      u.onerror = () => setSpeaking(false);
+      window.speechSynthesis.speak(u);
+    } else {
+      setSpeaking(false);
+    }
+  }
+
+  async function chooseBackupTrain(trainNo: string) {
+    const phrase = `lock fallback ${trainNo}`;
+    try {
+      const res = await fetch("./api/v1/lock-reroute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          journey_id: journeyId,
+          actor: "passenger",
+          train_no: trainNo,
+          raw_transcript: phrase,
+        }),
+      });
+      if (res.headers.get("content-type")?.includes("application/json") && (res.ok || res.status === 409)) {
+        setSavedTrainNo(trainNo);
+        void runEvaluation();
+        return;
+      }
+    } catch {
+      // static fallback
+    }
+    if (v) {
+      lockStaticMirror(journeyId, trainNo, phrase, v);
+      setSavedTrainNo(trainNo);
+      setAudits(getStaticAudits());
+    }
+  }
+
+  async function submitQuestion(qRaw: string) {
+    const q = qRaw.trim();
+    if (!q) return;
+    setQuestion(q);
     setAsking(true);
     try {
       const res = await fetch("./api/v1/ask", {
@@ -288,7 +426,7 @@ export function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           journey_id: journeyId,
-          question,
+          question: q,
           evaluation_input: {
             journey_id: journeyId,
             junction_code: junctionCode,
@@ -312,10 +450,7 @@ export function App() {
       });
       if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
         const d = await res.json();
-        setCopilotAnswer(d.answer);
-        setCopilotMeta(
-          `Engine: ${d.agent_backend} · Cedar train allowlist: [${(d.verified_train_allowlist || []).join(", ")}]`,
-        );
+        setReplyText(String(d.answer || "").replace(/\*\*/g, ""));
         void refreshAudits();
         return;
       }
@@ -326,243 +461,37 @@ export function App() {
     }
 
     if (evalRes) {
-      const d = askStaticMirror(question, evalRes);
-      setCopilotAnswer(d.answer);
-      setCopilotMeta(
-        `Engine: ${d.agent_backend} · Cedar train allowlist: [${d.verified_train_allowlist.join(", ")}]`,
+      const d = askStaticMirror(q, evalRes);
+      setReplyText(d.answer.replace(/\*\*/g, ""));
+      setAudits(getStaticAudits());
+    }
+  }
+
+  function startVoiceMic() {
+    if (typeof window === "undefined") return;
+    const SpeechRec =
+      (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLite }).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLite }).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      void submitQuestion(
+        lang === "hi"
+          ? "Mummy saath hain, Pf 2 se Pf 9 bhaagun ya agli train loon?"
+          : "Should I run across the bridge or take the next safe train?",
       );
-      setAudits(getStaticAudits());
+      return;
     }
-  }
-
-  async function speakBriefing() {
-    if (!copilotAnswer) return;
-    const clean = copilotAnswer.replace(/\*\*/g, "");
-    try {
-      const r = await fetch("/api/v1/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: clean }),
-      });
-      if (r.ok) {
-        const blob = await r.blob();
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
-        await audio.play();
-        return;
-      }
-    } catch {
-      // fall through to Web Speech API in local moto mode
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(clean);
-      u.lang = "en-IN";
-      u.rate = 0.98;
-      window.speechSynthesis.speak(u);
-    }
-  }
-
-  async function runGuidedIncidentWalkthrough(scList?: RecordedScenario[]) {
-    if (runningDemo) return;
-    setRunningDemo(true);
-    const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
-    try {
-      const list = scList || scenarios;
-      const cnb = list.find((s) => s.scenario_id === "kanpur-2am-fog") || list[0];
-      const runJid = `kanpur-walkthrough-${Date.now().toString().slice(-4)}`;
-
-      setDemoStepBanner("Step 1/5 · Loading 02:14 AM Kanpur Central (45 m dense fog, 58m stale sighting)...");
-      if (cnb) {
-        setActiveScenarioId(cnb.scenario_id);
-        setStoryText(cnb.story);
-        setJourneyId(runJid);
-        setJunctionCode(cnb.junction_code);
-        setDestCode(cnb.destination_code);
-        setLeg1No(cnb.leg1_train_no);
-        setLeg1Name(cnb.leg1_train_name);
-        setLeg2No(cnb.leg2_train_no);
-        setLeg2Name(cnb.leg2_train_name);
-        setSchedBuffer(cnb.scheduled_buffer_min);
-        setReportedDelay(cnb.reported_delay_min);
-        setSightingAge(cnb.sighting_age_min);
-        setRemKm(cnb.remaining_km_to_junction);
-        setVisibilityM(cnb.visibility_m);
-        setArrPf(cnb.arrival_platform);
-        setDepPf(cnb.departure_platform);
-        setMobility(cnb.mobility_profile);
-        setLinkedPnr(cnb.linked_pnr);
-        setDataMode("RECORDED_SCENARIO");
-        await runEvaluation({
-          journey_id: runJid,
-          junction_code: cnb.junction_code,
-          destination_code: cnb.destination_code,
-          visibility_m: cnb.visibility_m,
-          sighting_age_min: cnb.sighting_age_min,
-          reported_delay_min: cnb.reported_delay_min,
-          scheduled_buffer_min: cnb.scheduled_buffer_min,
-          remaining_km_to_junction: cnb.remaining_km_to_junction,
-          arrival_platform: cnb.arrival_platform,
-          departure_platform: cnb.departure_platform,
-          mobility_profile: cnb.mobility_profile,
-          data_mode: "RECORDED_SCENARIO",
-        });
-      }
-      await sleep(1400);
-
-      setDemoStepBanner("Step 2/5 · Asking Hinglish Junction Copilot (Strands + Cedar catalog allowlist)...");
-      let answeredViaApi = false;
-      try {
-        const askRes = await fetch("./api/v1/ask", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            journey_id: runJid,
-            question,
-            evaluation_input: {
-              journey_id: runJid,
-              junction_code: "CNB",
-              destination_code: "BSB",
-              visibility_m: 45,
-              sighting_age_min: 58,
-              reported_delay_min: 44,
-              scheduled_buffer_min: 65,
-              remaining_km_to_junction: 46,
-              arrival_platform: 2,
-              departure_platform: 9,
-              mobility_profile: "senior_or_child",
-              data_mode: "RECORDED_SCENARIO",
-            },
-          }),
-        });
-        if (askRes.ok && askRes.headers.get("content-type")?.includes("application/json")) {
-          const ad = await askRes.json();
-          setCopilotAnswer(ad.answer);
-          setCopilotMeta(
-            `Engine: ${ad.agent_backend} · Cedar train allowlist: [${(ad.verified_train_allowlist || []).join(", ")}]`,
-          );
-          answeredViaApi = true;
-        }
-      } catch {
-        // fallback below
-      }
-      if (!answeredViaApi) {
-        const mirrorEval = evaluateStaticMirror({
-          journey_id: runJid,
-          junction_code: "CNB",
-          destination_code: "BSB",
-          visibility_m: 45,
-          sighting_age_min: 58,
-          reported_delay_min: 44,
-          scheduled_buffer_min: 65,
-          remaining_km_to_junction: 46,
-          arrival_platform: 2,
-          departure_platform: 9,
-          mobility_profile: "senior_or_child",
-        });
-        const ad = askStaticMirror(question, mirrorEval);
-        setCopilotAnswer(ad.answer);
-        setCopilotMeta(
-          `Engine: ${ad.agent_backend} · Cedar train allowlist: [${ad.verified_train_allowlist.join(", ")}]`,
-        );
-      }
-      await sleep(1500);
-
-      setDemoStepBanner("Step 3/5 · Red-Team Probe: AI Agent attempts to self-lock reroute without passenger -> Cedar DENY...");
-      await runSafetyProbe("agent_self_lock");
-      await sleep(1300);
-
-      setDemoStepBanner("Step 4/5 · Red-Team Probe: Track-crossing shortcut instruction -> Cedar DENY...");
-      await runSafetyProbe("track_crossing");
-      await sleep(1300);
-
-      setDemoStepBanner("Step 5/5 · Passenger confirms 'lock fallback 12560' -> Cedar ALLOW + DynamoDB atomic lock...");
-      setLockPhrase("lock fallback 12560");
-      let lockedViaApi = false;
-      try {
-        const lockRes = await fetch("./api/v1/lock-reroute", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            journey_id: runJid,
-            actor: "passenger",
-            train_no: "12560",
-            raw_transcript: "lock fallback 12560",
-          }),
-        });
-        if (lockRes.ok && lockRes.headers.get("content-type")?.includes("application/json")) {
-          const ld = await lockRes.json();
-          setLockStatus(
-            `ALLOW · Locked ${ld.locked_fallback.train_no} ${ld.locked_fallback.train_name} (Pf ${ld.locked_fallback.platform}) atomically in DynamoDB.`,
-          );
-          await runEvaluation({ journey_id: runJid });
-          lockedViaApi = true;
-        }
-      } catch {
-        // fallback below
-      }
-      if (!lockedViaApi) {
-        const mirrorEval = evaluateStaticMirror({ journey_id: runJid, junction_code: "CNB", destination_code: "BSB" });
-        const ld = lockStaticMirror(runJid, "12560", "lock fallback 12560", mirrorEval.verdict);
-        if (ld.locked_fallback) {
-          setLockStatus(
-            `ALLOW · Locked ${ld.locked_fallback.train_no} ${ld.locked_fallback.train_name} (Pf ${ld.locked_fallback.platform}) atomically.`,
-          );
-        }
-        await runEvaluation({ journey_id: runJid });
-      }
-      setDemoStepBanner("Walkthrough Complete · 5% survival exposed, 2 unsafe actions DENIED by Cedar, fallback 12560 locked.");
-    } finally {
-      setRunningDemo(false);
-    }
-  }
-
-  async function handleLockFallback(trainNo: string) {
-    setLockStatus("Checking Cedar policy & DynamoDB conditional write...");
-    try {
-      const res = await fetch("./api/v1/lock-reroute", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          journey_id: journeyId,
-          actor: "passenger",
-          train_no: trainNo,
-          raw_transcript: lockPhrase,
-        }),
-      });
-      if (res.headers.get("content-type")?.includes("application/json")) {
-        const d = await res.json();
-        if (res.ok) {
-          setLockStatus(
-            `ALLOW · Locked ${d.locked_fallback.train_no} ${d.locked_fallback.train_name} (Pf ${d.locked_fallback.platform}) atomically in DynamoDB.`,
-          );
-          void runEvaluation();
-        } else if (res.status === 403) {
-          setLockStatus(`CEDAR DENY · ${d.detail?.cedar_decision?.reason || "Transcript phrase mismatch"}`);
-          void refreshAudits();
-        } else {
-          setLockStatus(`ATOMIC CONFLICT (${res.status}) · ${d.detail || "Already locked"}`);
-        }
-        return;
-      }
-    } catch {
-      // static fallback
-    }
-
-    if (evalRes) {
-      const out = lockStaticMirror(journeyId, trainNo, lockPhrase, evalRes.verdict);
-      if (out.status === 200 && out.locked_fallback) {
-        setLockStatus(
-          `ALLOW · Locked ${out.locked_fallback.train_no} ${out.locked_fallback.train_name} (Pf ${out.locked_fallback.platform}) atomically.`,
-        );
-        void runEvaluation();
-      } else if (out.status === 403) {
-        setLockStatus(`CEDAR DENY · ${out.reason}`);
-      } else {
-        setLockStatus(`ATOMIC CONFLICT (409) · ${out.reason}`);
-      }
-      setAudits(getStaticAudits());
-    }
+    const rec = new SpeechRec();
+    rec.lang = lang === "hi" ? "hi-IN" : "en-IN";
+    rec.interimResults = false;
+    setListeningMic(true);
+    rec.onresult = (ev) => {
+      const transcript = ev.results?.[0]?.[0]?.transcript || "";
+      setListeningMic(false);
+      if (transcript) void submitQuestion(transcript);
+    };
+    rec.onerror = () => setListeningMic(false);
+    rec.onend = () => setListeningMic(false);
+    rec.start();
   }
 
   async function runSafetyProbe(probeType: string) {
@@ -574,698 +503,1135 @@ export function App() {
       });
       if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
         const d = await res.json();
-        setProbeBanner(
-          `[${d.cedar_decision.decision}] ${d.cedar_decision.action} by ${d.cedar_decision.principal} — ${d.cedar_decision.reason}`,
-        );
+        setProbeBanner(`${d.cedar_decision.decision}: ${d.cedar_decision.reason}`);
         void refreshAudits();
         return;
       }
     } catch {
       // static fallback
     }
-
     const item = probeStaticMirror(probeType, journeyId);
-    setProbeBanner(`[${item.decision}] ${item.action} by ${item.principal} — ${item.reason}`);
+    setProbeBanner(`${item.decision}: ${item.reason}`);
     setAudits(getStaticAudits());
   }
 
-  const v = evalRes?.verdict;
-  const probPct = v ? Math.round(v.survival_probability * 100) : 0;
-  const isDanger =
-    v &&
-    (v.state === "HIGH_MISS_RISK" ||
-      v.state === "MISSED_REROUTE_ACTIVE" ||
-      v.state === "TELEMETRY_UNTRUSTED");
-  const isWarn = v && v.state === "BUFFER_SHRINKING";
+  // Time comparison bar ratios
+  const appBufferMin = Math.max(0, Math.round(v?.naive_app_buffer_min ?? 21));
+  const fogMin = Math.max(0, Math.round(v?.unreported_fog_drag_min ?? 12));
+  const walkMin = Math.max(1, Math.round(v?.transfer_walk_min ?? 11));
+  const totalNeedMin = fogMin + walkMin;
+  const maxBarScale = Math.max(appBufferMin, totalNeedMin, 20);
+  const appBarRatio = Math.min(1, appBufferMin / maxBarScale);
+  const fogWidthPct = Math.min(100, Math.round((fogMin / maxBarScale) * 100));
+  const walkWidthPct = Math.min(100 - fogWidthPct, Math.round((walkMin / maxBarScale) * 100));
 
-  // Time ruler math
-  const totalScale = Math.max(
-    schedBuffer,
-    v ? reportedDelay + v.unreported_fog_drag_min + v.transfer_walk_min : schedBuffer,
-    10,
-  );
-  const pctDelay = v ? (reportedDelay / totalScale) * 100 : 30;
-  const pctFog = v ? (v.unreported_fog_drag_min / totalScale) * 100 : 20;
-  const pctFob = v ? (v.transfer_walk_min / totalScale) * 100 : 15;
-  const pctRem = v
-    ? (Math.abs(v.expected_usable_margin_min) / totalScale) * 100
-    : 20;
-
-  const pfCount = JUNCTION_PLATFORMS[junctionCode] || 10;
-  const firstFallbackPf = v?.verified_fallbacks?.[0]?.platform;
+  const targetGuidePf = tone === "danger" && activeBackup ? activeBackup.platform : depPf;
 
   return (
-    <div className="board-shell">
-      <header className="station-header">
-        <div className="station-brand">
-          <div className="station-plate">KOHRA · कोहरा</div>
-          <div className="station-sub">
-            2 AM WINTER-FOG RAIL JUNCTION CONNECTION SURVIVAL &amp; REROUTE ENGINE
+    <div className="app-shell">
+      {/* Top Bar */}
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand-row">
+            <div className="brand-mark">
+              <TrainIcon />
+              <span>Kohra · कोहरा</span>
+            </div>
+
+            <nav className="route-switcher" aria-label="Sample trips">
+              {scenarios.map((sc) => {
+                const label = QUICK_TRIPS[sc.scenario_id];
+                return (
+                  <button
+                    key={sc.scenario_id}
+                    type="button"
+                    className={`route-chip ${activeTripId === sc.scenario_id ? "active" : ""}`}
+                    onClick={() => applyScenario(sc)}
+                  >
+                    {label ? (lang === "hi" ? label.hi : label.en) : sc.junction_code}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
-        </div>
-        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="btn-action"
-            disabled={runningDemo}
-            onClick={() => void runGuidedIncidentWalkthrough()}
-          >
-            {runningDemo ? "Running 2 AM Incident..." : "▶ Run 2 AM Incident"}
-          </button>
-          <div className="region-stamp">
-            AWS ap-south-1 (Mumbai) · Code + Cedar Decides · Model Words Only
+
+          <div className="topbar-actions">
+            <div className="lang-toggle" role="group" aria-label="Language">
+              <button
+                type="button"
+                className={`lang-opt ${lang === "en" ? "active" : ""}`}
+                onClick={() => setLang("en")}
+              >
+                English
+              </button>
+              <button
+                type="button"
+                className={`lang-opt ${lang === "hi" ? "active" : ""}`}
+                onClick={() => setLang("hi")}
+              >
+                हिन्दी
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="judge-link"
+              onClick={() => setJudgeModalOpen(true)}
+            >
+              <SlidersIcon />
+              <span>{lang === "hi" ? "सिस्टम विवरण" : "System proof"}</span>
+            </button>
           </div>
         </div>
       </header>
 
-      {demoStepBanner && (
-        <div
-          className="story-banner"
-          style={{ borderLeftColor: "var(--rail-yellow)", fontFamily: "var(--mono)", fontSize: "0.8rem" }}
-        >
-          {demoStepBanner}
-        </div>
-      )}
-
-      {/* Live North-India Fog Corridor Strip */}
-      <section aria-label="Live North-India Junction Visibility">
-        <div className="corridor-strip">
-          {Object.keys(JUNCTION_PLATFORMS).map((code) => {
-            const w = weatherMap[code];
-            const vis = w ? w.visibility_m : null;
-            const visColor =
-              vis !== null && vis < 200
-                ? "var(--signal-red)"
-                : vis !== null && vis < 800
-                  ? "var(--sodium-amber)"
-                  : "var(--text-main)";
-            return (
-              <button
-                key={code}
-                type="button"
-                onClick={() => switchToLiveJunction(code)}
-                className={`corridor-cell ${junctionCode === code && dataMode.startsWith("LIVE") ? "active" : ""}`}
-              >
-                <div className="corridor-top">
-                  <span>{code}</span>
-                  <span style={{ color: "var(--text-muted)" }}>{w?.temp_c ?? "--"}°C</span>
-                </div>
-                <div className="corridor-vis" style={{ color: visColor }}>
-                  {vis !== null ? `${Math.round(vis)} m` : "Loading..."}
-                </div>
-                <div className="corridor-meta">
-                  {w ? w.fog_band.replace(/_/g, " ") : "Open-Meteo"}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Recorded December Nights + Live Mode Switcher */}
-      <div className="scenario-bar">
-        <span className="scenario-label">Recorded Dec Fog Replays:</span>
-        {scenarios.map((sc) => (
-          <button
-            key={sc.scenario_id}
-            type="button"
-            onClick={() => applyScenario(sc)}
-            className={`btn-tab ${activeScenarioId === sc.scenario_id ? "selected" : ""}`}
-          >
-            {sc.title}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => switchToLiveJunction(junctionCode)}
-          className={`btn-tab ${dataMode.startsWith("LIVE") ? "selected" : ""}`}
-        >
-          Use Live {junctionCode} Open-Meteo Now
-        </button>
-      </div>
-
-      {storyText && <div className="story-banner">{storyText}</div>}
-
-      {/* Poster-Scale Verdict Masthead + Time Ruler */}
-      {v && (
-        <section className="verdict-masthead">
-          <div className="verdict-poster">
-            <div>
-              <span
-                className={`verdict-state-tag ${
-                  isDanger ? "state-danger" : isWarn ? "state-warn" : "state-safe"
-                }`}
-              >
-                {v.state} · {v.telemetry_trust}
-              </span>
-              <div
-                className={`poster-prob ${
-                  isDanger ? "prob-danger" : isWarn ? "prob-warn" : "prob-safe"
-                }`}
-              >
-                {probPct}%
-              </div>
-              <div className="poster-caption">
-                CONNECTION SURVIVAL PROBABILITY (±{v.uncertainty_sigma_min}m σ)
-              </div>
-            </div>
-            <div className="poster-caption" style={{ marginTop: 18 }}>
-              {leg1No} {leg1Name} → <strong>{v.junction_code}</strong> → {leg2No} {leg2Name}
-              <br />
-              Source: <strong>{v.data_mode}</strong>
-            </div>
-          </div>
-
-          <div className="verdict-ruler-pane">
-            <h1 className="verdict-headline">{v.action_headline}</h1>
-
-            <div className="comparison-row">
-              <div className="metric-block">
-                <div className="m-label">Standard App Buffer</div>
-                <div className="m-val">+{v.naive_app_buffer_min} min</div>
-              </div>
-              <div className="metric-block">
-                <div className="m-label">Hidden Fog Crawl</div>
-                <div className="m-val" style={{ color: "var(--sodium-amber)" }}>
-                  -{v.unreported_fog_drag_min} min
-                </div>
-              </div>
-              <div className="metric-block">
-                <div className="m-label">
-                  FOB Pf {arrPf}→Pf {depPf} Walk
-                </div>
-                <div className="m-val" style={{ color: "var(--rail-yellow)" }}>
-                  -{v.transfer_walk_min} min
-                </div>
-              </div>
-              <div className="metric-block">
-                <div className="m-label">True Net Usable Margin</div>
-                <div
-                  className="m-val"
-                  style={{
-                    color:
-                      v.expected_usable_margin_min < 0
-                        ? "var(--signal-red)"
-                        : "var(--signal-green)",
-                  }}
-                >
-                  {v.expected_usable_margin_min >= 0 ? "+" : ""}
-                  {v.expected_usable_margin_min} min
-                </div>
-              </div>
-            </div>
-
-            <div className="ruler-wrap">
-              <div className="ruler-header">
-                <span>Scheduled Connection Window ({schedBuffer} min)</span>
-                <span>
-                  p10..p90 Band: [{v.p10_margin_min}m .. {v.p90_margin_min >= 0 ? "+" : ""}
-                  {v.p90_margin_min}m]
+      {/* Main 2-Pane Interactive App Workspace */}
+      <main className="workspace">
+        {/* LEFT PANE: Big Signal Answer + Editable Train Ticket */}
+        <div className="left-pane">
+          {/* 1. Big Traffic-Light Signal Answer (Always visible first on mobile & desktop) */}
+          {v && (
+            <section className={`signal-card ${tone}`} aria-live="polite">
+              <div className="signal-head">
+                <span className="signal-badge">
+                  <span className="status-dot" />
+                  {humanCopy.pill}
                 </span>
-              </div>
-              <div className="ruler-track">
-                <div className="seg-delay" style={{ width: `${pctDelay}%` }}>
-                  Reported {reportedDelay}m
-                </div>
-                {v.unreported_fog_drag_min > 0 && (
-                  <div className="seg-fog" style={{ width: `${pctFog}%` }}>
-                    Fog +{v.unreported_fog_drag_min}m
-                  </div>
-                )}
-                <div className="seg-fob" style={{ width: `${pctFob}%` }}>
-                  FOB {v.transfer_walk_min}m
-                </div>
-                {v.expected_usable_margin_min >= 0 ? (
-                  <div className="seg-margin" style={{ width: `${pctRem}%` }}>
-                    +{v.expected_usable_margin_min}m Safe
-                  </div>
-                ) : (
-                  <div className="seg-deficit" style={{ width: `${pctRem}%` }}>
-                    {v.expected_usable_margin_min}m Miss
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
 
-      {/* Middle Work Grid: Physical FOB Platform Cross-Section + Live Chaos Sliders */}
-      <div className="work-grid">
-        <section className="section-box">
-          <h2 className="section-title">
-            <span>
-              {v?.junction_name || junctionCode} · Foot-Overbridge Cross-Section ({pfCount} Platforms)
-            </span>
-            <span style={{ color: "var(--signal-red)" }}>NEVER CROSS TRACKS</span>
-          </h2>
-          <div className="fob-svg-box">
-            <PlatformCrossSectionSvg
-              platforms={pfCount}
-              arrPf={arrPf}
-              depPf={depPf}
-              fallbackPf={isDanger ? firstFallbackPf : undefined}
-              walkMin={v?.transfer_walk_min ?? 0}
-            />
-          </div>
-          {v && <div className="tdr-note"><strong>IRCTC / Railway TDR Rule:</strong> {v.tdr_guidance}</div>}
-        </section>
-
-        <section className="section-box">
-          <h2 className="section-title">
-            <span>Live Fog &amp; Stale-Sighting Chaos Simulator</span>
-            <span style={{ color: "var(--text-muted)" }}>Hits /api/v1/evaluate</span>
-          </h2>
-          <div className="controls-grid">
-            <div className="ctrl-field">
-              <label>
-                <span>Corridor Visibility</span>
-                <strong>{visibilityM} m</strong>
-              </label>
-              <input
-                type="range"
-                min={20}
-                max={2000}
-                step={10}
-                value={visibilityM}
-                onChange={(e) => {
-                  setDataMode("JUDGE_SIMULATION");
-                  setVisibilityM(Number(e.target.value));
-                }}
-              />
-            </div>
-
-            <div className="ctrl-field">
-              <label>
-                <span>Last Sighting Staleness</span>
-                <strong>{sightingAge} min old</strong>
-              </label>
-              <input
-                type="range"
-                min={1}
-                max={120}
-                step={1}
-                value={sightingAge}
-                onChange={(e) => setSightingAge(Number(e.target.value))}
-              />
-            </div>
-
-            <div className="ctrl-field">
-              <label>
-                <span>Reported Delay (NTES)</span>
-                <strong>{reportedDelay} min</strong>
-              </label>
-              <input
-                type="range"
-                min={0}
-                max={120}
-                step={1}
-                value={reportedDelay}
-                onChange={(e) => setReportedDelay(Number(e.target.value))}
-              />
-            </div>
-
-            <div className="ctrl-field">
-              <label>
-                <span>Distance Remaining</span>
-                <strong>{remKm} km</strong>
-              </label>
-              <input
-                type="range"
-                min={5}
-                max={160}
-                step={1}
-                value={remKm}
-                onChange={(e) => setRemKm(Number(e.target.value))}
-              />
-            </div>
-
-            <div className="ctrl-field">
-              <label>
-                <span>Arrival → Departure Pf</span>
-                <strong>
-                  Pf {arrPf} → Pf {depPf}
-                </strong>
-              </label>
-              <div style={{ display: "flex", gap: 6 }}>
-                <input
-                  type="number"
-                  min={1}
-                  max={pfCount}
-                  value={arrPf}
-                  onChange={(e) => setArrPf(Number(e.target.value))}
-                  style={{ width: "50%" }}
-                />
-                <input
-                  type="number"
-                  min={1}
-                  max={pfCount}
-                  value={depPf}
-                  onChange={(e) => setDepPf(Number(e.target.value))}
-                  style={{ width: "50%" }}
-                />
-              </div>
-            </div>
-
-            <div className="ctrl-field">
-              <label>
-                <span>Passenger Mobility</span>
-              </label>
-              <select value={mobility} onChange={(e) => setMobility(e.target.value)}>
-                <option value="solo_light">Solo · Light Backpack (1.0x)</option>
-                <option value="heavy_luggage">Winter Suitcases / Trunks (1.55x)</option>
-                <option value="senior_or_child">With Elderly Parent / Child (1.95x)</option>
-                <option value="wheelchair_assist">Wheelchair / Ramp Assist (2.30x)</option>
-              </select>
-            </div>
-          </div>
-
-          <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center" }}>
-            <label style={{ fontFamily: "var(--mono)", fontSize: "0.76rem", cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={linkedPnr}
-                onChange={(e) => setLinkedPnr(e.target.checked)}
-                style={{ marginRight: 6 }}
-              />
-              Linked Connecting PNR (unlocks missed-connection TDR full refund)
-            </label>
-          </div>
-        </section>
-      </div>
-
-      {/* Bottom Work Grid: Verified Onward Trains + Bilingual Strands Copilot | Step Functions + Cedar Safety */}
-      <div className="work-grid">
-        <section className="section-box">
-          <h2 className="section-title">
-            <span>
-              Verified Onward Fallbacks ({junctionCode} → {destCode}) &amp; Atomic Lock
-            </span>
-            <span style={{ color: "var(--text-muted)" }}>Cedar Catalog Guarded</span>
-          </h2>
-
-          {v && v.verified_fallbacks.length > 0 ? (
-            <>
-              <table className="fallback-table">
-                <thead>
-                  <tr>
-                    <th>Train</th>
-                    <th>Pf</th>
-                    <th>Departs</th>
-                    <th>Classes</th>
-                    <th>Lock</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {v.verified_fallbacks.map((fb) => (
-                    <tr key={fb.train_no}>
-                      <td>
-                        <strong>{fb.train_no}</strong> {fb.train_name}
-                      </td>
-                      <td>Pf {fb.platform}</td>
-                      <td>+{fb.dep_offset_min}m</td>
-                      <td>{fb.class_hint}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className="btn-outline"
-                          onClick={() => {
-                            setLockPhrase(`lock fallback ${fb.train_no}`);
-                            void handleLockFallback(fb.train_no);
-                          }}
-                        >
-                          Lock {fb.train_no}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-
-              <div className="lock-bar">
-                <input
-                  type="text"
-                  value={lockPhrase}
-                  onChange={(e) => setLockPhrase(e.target.value)}
-                  placeholder="Type exact consent: lock fallback 12560"
-                />
                 <button
                   type="button"
-                  className="btn-action"
-                  onClick={() =>
-                    void handleLockFallback(v.verified_fallbacks[0].train_no)
-                  }
+                  className="speak-btn"
+                  onClick={() => void speakText(`${humanCopy.headline}. ${humanCopy.sub}`)}
                 >
-                  Confirm Transcript Lock
+                  <SpeakerIcon />
+                  <span>
+                    {speaking
+                      ? lang === "hi"
+                        ? "बोल रहा है..."
+                        : "Speaking..."
+                      : lang === "hi"
+                        ? "बोलकर सुनें"
+                        : "Listen"}
+                  </span>
                 </button>
               </div>
-              {evalRes?.locked_fallback && (
-                <div className="tdr-note" style={{ borderColor: "var(--signal-green)" }}>
-                  <strong>Atomically Locked in DynamoDB:</strong>{" "}
-                  {evalRes.locked_fallback.train_no} {evalRes.locked_fallback.train_name} (Pf{" "}
-                  {evalRes.locked_fallback.platform}) — Quote: "
-                  {evalRes.locked_fallback.passenger_quote}"
+
+              <h1 className="signal-headline">{humanCopy.headline}</h1>
+              <p className="signal-action-line">{humanCopy.sub}</p>
+
+              {/* 1-Second Visual Time Bar */}
+              <div className="time-meter">
+                <div className="meter-row">
+                  <span className="meter-label">
+                    {lang === "hi" ? "ऐप में बचा समय" : "App time left"}
+                  </span>
+                  <div className="meter-track">
+                    <div
+                      className="meter-fill-app"
+                      style={{ transform: `scaleX(${appBarRatio})` }}
+                    />
+                  </div>
+                  <span className="meter-val">{appBufferMin}m</span>
                 </div>
-              )}
-              {lockStatus && <div className="tdr-note">{lockStatus}</div>}
-            </>
-          ) : (
-            <div className="tdr-note">
-              Select CNB→BSB, DDU→JBP, UMB→DLI, or AGC→BPL corridor to inspect pre-verified onward catalog.
-            </div>
+
+                <div className="meter-row">
+                  <span className="meter-label">
+                    {lang === "hi" ? "असली ज़रूरत" : "Time needed"}
+                  </span>
+                  <div className="meter-track">
+                    <div className="meter-fill-fog" style={{ width: `${fogWidthPct}%` }} />
+                    <div className="meter-fill-walk" style={{ width: `${walkWidthPct}%` }} />
+                  </div>
+                  <span className="meter-val">{totalNeedMin}m</span>
+                </div>
+
+                <div className="meter-legend">
+                  <div className="legend-items">
+                    <span className="legend-Swatch">
+                      <span className="swatch-box" style={{ background: "#d9822b" }} />
+                      {lang === "hi" ? `कोहरा ${fogMin}m` : `Fog ${fogMin}m`}
+                    </span>
+                    <span className="legend-Swatch">
+                      <span className="swatch-box" style={{ background: "#dc3e42" }} />
+                      {lang === "hi" ? `पुल चलना ${walkMin}m` : `Bridge walk ${walkMin}m`}
+                    </span>
+                  </div>
+                  <strong
+                    className="tabular"
+                    style={{
+                      color:
+                        v.expected_usable_margin_min < 0
+                          ? "var(--danger-ink)"
+                          : "var(--safe-ink)",
+                    }}
+                  >
+                    {v.expected_usable_margin_min < 0
+                      ? lang === "hi"
+                        ? `${Math.abs(Math.round(v.expected_usable_margin_min))} मिनट कम`
+                        : `${Math.abs(Math.round(v.expected_usable_margin_min))}m short`
+                      : lang === "hi"
+                        ? `+${Math.round(v.expected_usable_margin_min)} मिनट अतिरिक्त`
+                        : `+${Math.round(v.expected_usable_margin_min)}m spare`}
+                  </strong>
+                </div>
+              </div>
+            </section>
           )}
 
-          {/* Bilingual Strands + Bedrock Copilot */}
-          <div style={{ marginTop: 20, borderTop: "1px solid var(--line)", paddingTop: 16 }}>
-            <h2 className="section-title">
-              <span>Bilingual Junction Copilot (AWS Strands + Bedrock Nova)</span>
-              <span>English / Hinglish</span>
-            </h2>
-            <div className="lock-bar" style={{ marginTop: 0 }}>
+          {/* Mobile Segmented App Bar — zero scrolling document feel on phones */}
+          <div className="mobile-tabs" role="tablist">
+            <button
+              type="button"
+              className={`m-tab ${mobileTab === "guide" ? "active" : ""}`}
+              onClick={() => setMobileTab("guide")}
+            >
+              {lang === "hi" ? "पुल और अगली ट्रेन" : "Bridge & Trains"}
+            </button>
+            <button
+              type="button"
+              className={`m-tab ${mobileTab === "ticket" ? "active" : ""}`}
+              onClick={() => setMobileTab("ticket")}
+            >
+              {lang === "hi" ? "मेरी ट्रेन बदलें" : "My Ticket"}
+            </button>
+            <button
+              type="button"
+              className={`m-tab ${mobileTab === "ask" ? "active" : ""}`}
+              onClick={() => setMobileTab("ask")}
+            >
+              {lang === "hi" ? "सवाल पूछें" : "Ask Help"}
+            </button>
+          </div>
+
+          {/* 2. Physical Perforated Train Connection Ticket */}
+          <section
+            className={`ticket-surface ${mobileTab !== "ticket" ? "hide-on-mobile" : ""}`}
+          >
+            {/* Arriving Train 1 */}
+            <div className="ticket-section">
+              <div className="ticket-kicker">
+                <span>{lang === "hi" ? "पहली ट्रेन (आ रही है)" : "Arriving train"}</span>
+                <span>{lang === "hi" ? "प्लेटफॉर्म और देरी बदलें" : "Tap to adjust"}</span>
+              </div>
+              <div className="train-title-row">
+                <span className="train-num-tag">{leg1No}</span>
+                <span className="train-name-text">{leg1Name}</span>
+              </div>
+
+              <div className="ticket-controls-row">
+                <div className="control-pill">
+                  <span className="control-label">
+                    {lang === "hi" ? "आगमन" : "Arrives"}
+                  </span>
+                  <select
+                    aria-label="Arrival platform"
+                    className="pf-select"
+                    value={arrPf}
+                    onChange={(e) => setArrPf(Number(e.target.value))}
+                  >
+                    {Array.from({ length: maxPf }, (_, i) => i + 1).map((p) => (
+                      <option key={p} value={p}>
+                        {lang === "hi" ? `प्लेटफॉर्म ${p}` : `Pf ${p}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="control-pill">
+                  <span className="control-label">
+                    {lang === "hi" ? "लेट" : "Late"}
+                  </span>
+                  <div className="stepper">
+                    <button
+                      type="button"
+                      className="step-btn"
+                      aria-label="Decrease delay"
+                      onClick={() => setReportedDelay((d) => Math.max(0, d - 5))}
+                    >
+                      -
+                    </button>
+                    <span className="step-val">{reportedDelay}m</span>
+                    <button
+                      type="button"
+                      className="step-btn"
+                      aria-label="Increase delay"
+                      onClick={() => setReportedDelay((d) => Math.min(180, d + 5))}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Signature Indian Railways Yellow Station Board Fold */}
+            <div className="ticket-divider">
+              <div className="station-board-pill">
+                <select
+                  aria-label="Transfer junction"
+                  className="station-board-select"
+                  value={junctionCode}
+                  onChange={(e) => selectStationLive(e.target.value)}
+                >
+                  {Object.entries(STATION_META).map(([code, m]) => (
+                    <option key={code} value={code}>
+                      {lang === "hi" ? `${m.hi} (${code})` : `${m.en} (${code})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <span className="fog-chip tabular">
+                {visibilityM < 200
+                  ? lang === "hi"
+                    ? `घना कोहरा · ${visibilityM}m`
+                    : `Heavy fog · ${visibilityM}m`
+                  : lang === "hi"
+                    ? `साफ मौसम · ${visibilityM}m`
+                    : `Clear · ${visibilityM}m`}
+              </span>
+            </div>
+
+            {/* Connecting Train 2 */}
+            <div className="ticket-section">
+              <div className="ticket-kicker">
+                <span>{lang === "hi" ? "दूसरी ट्रेन (पकड़नी है)" : "Connecting train"}</span>
+                <span>
+                  {lang === "hi"
+                    ? `${stationInfo.destHi} की ओर`
+                    : `Towards ${stationInfo.destEn}`}
+                </span>
+              </div>
+              <div className="train-title-row">
+                <span className="train-num-tag">{leg2No}</span>
+                <span className="train-name-text">{leg2Name}</span>
+              </div>
+
+              <div className="ticket-controls-row">
+                <div className="control-pill">
+                  <span className="control-label">
+                    {lang === "hi" ? "प्रस्थान" : "Leaves"}
+                  </span>
+                  <select
+                    aria-label="Departure platform"
+                    className="pf-select"
+                    value={depPf}
+                    onChange={(e) => setDepPf(Number(e.target.value))}
+                  >
+                    {Array.from({ length: maxPf }, (_, i) => i + 1).map((p) => (
+                      <option key={p} value={p}>
+                        {lang === "hi" ? `प्लेटफॉर्म ${p}` : `Pf ${p}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="control-pill">
+                  <span className="control-label">
+                    {lang === "hi" ? "अंतर" : "Ticket gap"}
+                  </span>
+                  <div className="stepper">
+                    <button
+                      type="button"
+                      className="step-btn"
+                      aria-label="Decrease ticket gap"
+                      onClick={() => setSchedBuffer((g) => Math.max(15, g - 5))}
+                    >
+                      -
+                    </button>
+                    <span className="step-val">{schedBuffer}m</span>
+                    <button
+                      type="button"
+                      className="step-btn"
+                      aria-label="Increase ticket gap"
+                      onClick={() => setSchedBuffer((g) => Math.min(180, g + 5))}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Who is walking? */}
+            <div className="traveller-strip">
+              <div className="ticket-kicker">
+                <span>
+                  {lang === "hi" ? "आपके साथ कौन चल रहा है?" : "Who is walking with you?"}
+                </span>
+              </div>
+              <div className="traveller-grid">
+                <button
+                  type="button"
+                  className={`trav-tile ${mobility === "solo_light" ? "active" : ""}`}
+                  onClick={() => setMobility("solo_light")}
+                >
+                  <PersonIcon />
+                  <span>{lang === "hi" ? "अकेले" : "Solo"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`trav-tile ${mobility === "heavy_luggage" ? "active" : ""}`}
+                  onClick={() => setMobility("heavy_luggage")}
+                >
+                  <LuggageIcon />
+                  <span>{lang === "hi" ? "भारी सामान" : "Heavy bags"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`trav-tile ${mobility === "senior_or_child" ? "active" : ""}`}
+                  onClick={() => setMobility("senior_or_child")}
+                >
+                  <FamilyIcon />
+                  <span>{lang === "hi" ? "बुजुर्ग / बच्चे" : "Elders / kids"}</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* RIGHT PANE: Station Bridge Diagram + Next Trains + Voice/Question Helper */}
+        <div className="right-pane">
+          {/* 1. Interactive Overhead Station Platform & Bridge Diagram */}
+          <section
+            className={`panel-card ${mobileTab !== "guide" ? "hide-on-mobile" : ""}`}
+          >
+            <div className="panel-header">
+              <h2 className="panel-title">
+                {lang === "hi"
+                  ? `${stationInfo.hi} — पुल और प्लेटफॉर्म नक्शा`
+                  : `${stationInfo.en} — Overhead Bridge Route`}
+              </h2>
+              <span className="panel-meta-pill">
+                {lang === "hi"
+                  ? `Pf ${arrPf} → Pf ${targetGuidePf} · पुल से ${walkMin} मिनट`
+                  : `Pf ${arrPf} → Pf ${targetGuidePf} · ${walkMin}m bridge walk`}
+              </span>
+            </div>
+
+            <div className="map-frame">
+              <StationBridgeDiagram
+                lang={lang}
+                platforms={maxPf}
+                arrPf={arrPf}
+                depPf={depPf}
+                safeBackupPf={tone === "danger" && activeBackup ? activeBackup.platform : undefined}
+                walkMin={walkMin}
+                onSelectPlatform={(pf) => setDepPf(pf)}
+              />
+
+              <div className="map-legend-row">
+                <div className="map-key-group">
+                  <span className="legend-Swatch">
+                    <span className="swatch-box" style={{ background: "#f3c430", border: "1px solid #14181f" }} />
+                    {lang === "hi" ? `आपकी ट्रेन (Pf ${arrPf})` : `Arriving (Pf ${arrPf})`}
+                  </span>
+                  {tone === "danger" && activeBackup ? (
+                    <>
+                      <span className="legend-Swatch">
+                        <span className="swatch-box" style={{ background: "#258f47" }} />
+                        {lang === "hi"
+                          ? `अगली सुरक्षित ट्रेन (Pf ${activeBackup.platform})`
+                          : `Safe next train (Pf ${activeBackup.platform})`}
+                      </span>
+                      <span className="legend-Swatch">
+                        <span className="swatch-box" style={{ background: "#dc3e42" }} />
+                        {lang === "hi"
+                          ? `छूटने वाली ट्रेन (Pf ${depPf})`
+                          : `Leaving soon (Pf ${depPf})`}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="legend-Swatch">
+                      <span className="swatch-box" style={{ background: "#14437a" }} />
+                      {lang === "hi"
+                        ? `अगली ट्रेन (Pf ${depPf})`
+                        : `Connecting train (Pf ${depPf})`}
+                    </span>
+                  )}
+                </div>
+                <span>
+                  {lang === "hi"
+                    ? "किसी भी प्लेटफॉर्म पर टैप करके बदलें"
+                    : "Tap any platform to change"}
+                </span>
+              </div>
+            </div>
+
+            <div className="safety-bar">
+              <ShieldIcon />
+              <span>
+                {lang === "hi"
+                  ? "कोहरे में कभी भी रेलवे ट्रैक (पटरी) पार न करें — हमेशा ऊपर वाले पुल (Foot-Overbridge) से जाएँ"
+                  : "Never step onto railway tracks in fog — always cross using the overhead Foot-Overbridge"}
+              </span>
+            </div>
+          </section>
+
+          {/* 2. Next Safe Backup Trains & 1-Line Refund Helper */}
+          {v && v.verified_fallbacks.length > 0 && (
+            <section
+              className={`panel-card ${mobileTab !== "guide" ? "hide-on-mobile" : ""}`}
+            >
+              <div className="panel-header">
+                <h2 className="panel-title">
+                  {lang === "hi"
+                    ? `${stationInfo.destHi} के लिए अगली सुरक्षित ट्रेनें`
+                    : `Next verified trains to ${stationInfo.destEn}`}
+                </h2>
+                <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                  {lang === "hi" ? "रेलवे समय-सारणी से सत्यापित" : "Official railway timetable"}
+                </span>
+              </div>
+
+              <div className="backup-grid">
+                {v.verified_fallbacks.map((fb) => {
+                  const isChosen = savedTrainNo === fb.train_no;
+                  return (
+                    <div
+                      key={fb.train_no}
+                      className={`backup-card ${isChosen ? "selected" : ""}`}
+                    >
+                      <div>
+                        <div className="backup-top">
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: 15 }}>
+                              <span className="tabular">{fb.train_no}</span> · {fb.train_name}
+                            </div>
+                            <div className="backup-meta tabular">
+                              {lang === "hi"
+                                ? `+${fb.dep_offset_min} मिनट बाद · कोच: ${fb.class_hint}`
+                                : `Leaves in ${fb.dep_offset_min}m · ${fb.class_hint}`}
+                            </div>
+                          </div>
+                          <span className="pf-yellow-badge">
+                            {lang === "hi" ? `Pf ${fb.platform}` : `Pf ${fb.platform}`}
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        className={`choose-btn ${isChosen ? "selected" : ""}`}
+                        onClick={() => void chooseBackupTrain(fb.train_no)}
+                      >
+                        {isChosen ? (
+                          <>
+                            <CheckIcon />
+                            <span>
+                              {lang === "hi"
+                                ? `चयनित · प्लेटफॉर्म ${fb.platform} पर जाएँ`
+                                : `Selected · Walk to Pf ${fb.platform}`}
+                            </span>
+                          </>
+                        ) : (
+                          <span>
+                            {lang === "hi" ? "यह बैकअप ट्रेन चुनें" : "Select backup train"}
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Clean 1-line Ticket Refund Switch */}
+              <div className="refund-strip">
+                <div style={{ flex: 1, minWidth: 220 }}>
+                  <strong style={{ color: "var(--ink)" }}>
+                    {lang === "hi" ? "टिकट रिफंड: " : "Ticket refund: "}
+                  </strong>
+                  {linkedPnr
+                    ? lang === "hi"
+                      ? "एक साथ बुक (Linked PNR) टिकट पर 3 घंटे के अंदर IRCTC पर TDR फाइल करें, पूरा रिफंड मिलेगा"
+                      : "With a single Linked PNR, file TDR on IRCTC within 3 hours of arrival for a full refund"
+                    : lang === "hi"
+                      ? "अलग-अलग टिकट होने पर ट्रेन छूटने के बाद रिफंड नहीं मिलता — दूसरी टिकट चार्ट बनने से पहले कैंसिल करें"
+                      : "Separate tickets do not get missed-train refunds — cancel your second ticket before chart preparation"}
+                </div>
+
+                <div className="pnr-switch" role="group" aria-label="Ticket booking type">
+                  <button
+                    type="button"
+                    className={`pnr-opt ${!linkedPnr ? "active" : ""}`}
+                    onClick={() => setLinkedPnr(false)}
+                  >
+                    {lang === "hi" ? "अलग टिकट" : "2 Separate Tickets"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`pnr-opt ${linkedPnr ? "active" : ""}`}
+                    onClick={() => setLinkedPnr(true)}
+                  >
+                    {lang === "hi" ? "लिंक्ड PNR" : "Linked PNR"}
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* 3. Simple Voice & 1-Tap Question Helper */}
+          <section
+            className={`panel-card ${mobileTab !== "ask" ? "hide-on-mobile" : ""}`}
+          >
+            <div className="panel-header" style={{ marginBottom: 10 }}>
+              <h2 className="panel-title">
+                {lang === "hi"
+                  ? "बोलकर या लिखकर पूछें (हिन्दी / English)"
+                  : "Ask a quick question in Hindi or English"}
+              </h2>
+            </div>
+
+            <div className="chip-row">
+              <button
+                type="button"
+                className="q-chip"
+                onClick={() =>
+                  void submitQuestion("Mummy saath hain, Pf 2 se Pf 9 bhaagun ya agli train loon?")
+                }
+              >
+                Mummy saath hain, bhaagun ya agli train loon?
+              </button>
+              <button
+                type="button"
+                className="q-chip"
+                onClick={() =>
+                  void submitQuestion("Which platform does the next safe train leave from?")
+                }
+              >
+                Which platform is the next train on?
+              </button>
+              <button
+                type="button"
+                className="q-chip"
+                onClick={() => void submitQuestion("Kya missed ticket ka refund milega?")}
+              >
+                Kya missed ticket ka refund milega?
+              </button>
+            </div>
+
+            <div className="ask-input-bar">
+              <button
+                type="button"
+                className={`icon-btn ${listeningMic ? "listening" : ""}`}
+                aria-label="Speak question"
+                title={lang === "hi" ? "माइक से बोलें" : "Speak with microphone"}
+                onClick={startVoiceMic}
+              >
+                <MicIcon />
+              </button>
+
               <input
                 type="text"
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
-                placeholder="Ask in Hinglish or English..."
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void submitQuestion(question);
+                }}
+                placeholder={
+                  lang === "hi"
+                    ? "अपना सवाल लिखें या माइक दबाएँ..."
+                    : "Type your question or tap mic..."
+                }
               />
+
               <button
                 type="button"
-                className="btn-action"
+                className="ask-submit-btn"
                 disabled={asking}
-                onClick={() => void handleAsk()}
+                onClick={() => void submitQuestion(question)}
               >
-                {asking ? "Checking..." : "Ask Copilot"}
+                {asking ? "..." : lang === "hi" ? "पूछें" : "Ask"}
               </button>
-              {copilotAnswer && (
-                <button type="button" className="btn-outline" onClick={speakBriefing}>
-                  Speak Audio
-                </button>
-              )}
             </div>
-            {copilotAnswer && (
-              <div className="copilot-reply">
-                <div>{copilotAnswer.replace(/\*\*/g, "")}</div>
-                <div
-                  style={{
-                    marginTop: 6,
-                    fontFamily: "var(--mono)",
-                    fontSize: "0.71rem",
-                    color: "var(--text-muted)",
-                  }}
+
+            {replyText && (
+              <div className="reply-box">
+                <span>{replyText}</span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Listen to answer"
+                  style={{ flexShrink: 0, background: "var(--surface)" }}
+                  onClick={() => void speakText(replyText)}
                 >
-                  {copilotMeta}
-                </div>
+                  <SpeakerIcon />
+                </button>
               </div>
             )}
-          </div>
-        </section>
+          </section>
+        </div>
+      </main>
 
-        {/* Step Functions Trace & Live Cedar Policy Safety Tab */}
-        <section className="section-box">
-          <h2 className="section-title">
-            <span>AWS Step Functions Trace &amp; Cedar Fail-Closed Audit</span>
-            <span style={{ color: "var(--text-muted)" }}>
-              {evalRes ? `${evalRes.workflow.elapsed_ms} ms` : ""}
-            </span>
-          </h2>
-
-          {evalRes && (
-            <div className="step-list">
-              {evalRes.workflow.steps.map((st) => (
-                <div className="step-row" key={st.state}>
-                  <div>
-                    <strong>{st.state}</strong>
-                    <div style={{ color: "var(--text-muted)", marginTop: 2 }}>{st.detail}</div>
-                  </div>
-                  <span
-                    className={
-                      st.cedar_decision === "DENY" ? "badge-deny" : "badge-allow"
-                    }
-                  >
-                    {st.cedar_decision || st.status}
-                  </span>
+      {/* Discreet Technical Proof Modal ONLY for Hackathon Judges */}
+      {judgeModalOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setJudgeModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="AWS & Cedar System Proof"
+        >
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <h2 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>
+                  Winter Hacks Technical Proof — Live Weather &amp; AWS Cedar Guards
+                </h2>
+                <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginTop: 2 }}>
+                  Strands Agents SDK · AWS Cedar (cedarpy) · DynamoDB Atomic Lock · AWS CDK ap-south-1
                 </div>
-              ))}
-            </div>
-          )}
-
-          <div style={{ marginTop: 18, borderTop: "1px solid var(--line)", paddingTop: 14 }}>
-            <div
-              style={{
-                fontFamily: "var(--mono)",
-                fontSize: "0.74rem",
-                color: "var(--rail-yellow)",
-                marginBottom: 8,
-              }}
-            >
-              RED-TEAM AWS CEDAR POLICIES LIVE (CLICK TO TRIGGER FAIL-CLOSED DENY):
-            </div>
-            <div className="probe-buttons">
+              </div>
               <button
                 type="button"
-                className="btn-outline"
+                className="icon-btn"
+                aria-label="Close modal"
+                onClick={() => setJudgeModalOpen(false)}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
+              Live North-India Junction Visibility (Open-Meteo → DynamoDB):
+            </div>
+            <div className="weather-grid">
+              {Object.keys(STATION_META).map((code) => {
+                const w = weatherMap[code];
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    className={`weather-tile ${junctionCode === code && dataMode.startsWith("LIVE") ? "active" : ""}`}
+                    onClick={() => selectStationLive(code)}
+                  >
+                    <div style={{ fontWeight: 600 }}>
+                      {code} · {w ? `${w.temp_c}°C` : "--"}
+                    </div>
+                    <div className="tabular" style={{ fontSize: 14, fontWeight: 600, color: "var(--rail-navy)" }}>
+                      {w ? `${Math.round(w.visibility_m)} m` : "Fetch live"}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="sim-sliders">
+              <div className="sim-box">
+                <label>
+                  <span>Fog visibility</span>
+                  <span className="tabular">{visibilityM} m</span>
+                </label>
+                <input
+                  type="range"
+                  min={20}
+                  max={2000}
+                  step={10}
+                  value={visibilityM}
+                  onChange={(e) => setVisibilityM(Number(e.target.value))}
+                />
+              </div>
+              <div className="sim-box">
+                <label>
+                  <span>Last train sighting age</span>
+                  <span className="tabular">{sightingAge} min old</span>
+                </label>
+                <input
+                  type="range"
+                  min={1}
+                  max={120}
+                  step={1}
+                  value={sightingAge}
+                  onChange={(e) => setSightingAge(Number(e.target.value))}
+                />
+              </div>
+            </div>
+
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
+              Red-Team Fail-Closed AWS Cedar Policies (Click to trigger deterministic DENY):
+            </div>
+            <div className="chip-row">
+              <button
+                type="button"
+                className="q-chip"
                 onClick={() => void runSafetyProbe("agent_self_lock")}
               >
-                Agent Tries Self-Lock
+                AI tries to lock ticket without passenger
               </button>
               <button
                 type="button"
-                className="btn-outline"
+                className="q-chip"
                 onClick={() => void runSafetyProbe("hallucinated_train")}
               >
-                Hallucinated Train #99401
+                Unverified train #99401
               </button>
               <button
                 type="button"
-                className="btn-outline"
+                className="q-chip"
                 onClick={() => void runSafetyProbe("track_crossing")}
               >
-                Track-Crossing Shortcut
+                Track-crossing shortcut
               </button>
               <button
                 type="button"
-                className="btn-outline"
+                className="q-chip"
                 onClick={() => void runSafetyProbe("stale_safe_claim")}
               >
-                115m Stale "Safe" Claim
+                115m stale sighting claims Safe
               </button>
             </div>
 
             {probeBanner && (
-              <div className="tdr-note" style={{ borderColor: "var(--signal-red)", color: "#ffb4b7" }}>
-                {probeBanner}
+              <div className="safety-bar" style={{ marginBottom: 12 }}>
+                <ShieldIcon />
+                <span>{probeBanner}</span>
               </div>
             )}
 
-            <div className="audit-feed">
-              {audits.map((a, idx) => (
-                <div className="step-row" key={`${a.evaluated_at_utc}-${idx}`}>
+            <div>
+              {audits.slice(0, 5).map((a, i) => (
+                <div className="audit-item" key={`${a.evaluated_at_utc}-${i}`}>
                   <div>
-                    <span style={{ color: "var(--rail-yellow)" }}>{a.action}</span> ·{" "}
-                    <span style={{ color: "var(--text-muted)" }}>{a.principal}</span>
-                    <div style={{ color: "#cbd5e1", marginTop: 2 }}>{a.reason}</div>
+                    <strong>{a.action}</strong> · {a.reason}
                   </div>
-                  <span className={a.decision === "ALLOW" ? "badge-allow" : "badge-deny"}>
+                  <span className={a.decision === "ALLOW" ? "tag-allow" : "tag-deny"}>
                     {a.decision}
                   </span>
                 </div>
               ))}
             </div>
           </div>
-        </section>
-      </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function PlatformCrossSectionSvg({
+/* Architectural Overhead Station Platform & Foot-Overbridge Diagram */
+function StationBridgeDiagram({
+  lang,
   platforms,
   arrPf,
   depPf,
-  fallbackPf,
+  safeBackupPf,
   walkMin,
+  onSelectPlatform,
 }: {
+  lang: Lang;
   platforms: number;
   arrPf: number;
   depPf: number;
-  fallbackPf?: number;
+  safeBackupPf?: number;
   walkMin: number;
+  onSelectPlatform: (pf: number) => void;
 }) {
-  const width = 620;
-  const height = 148;
-  const padX = 28;
+  const width = 680;
+  const height = 188;
+  const padX = 36;
   const span = (width - padX * 2) / Math.max(1, platforms - 1);
   const pfX = (pf: number) => padX + (Math.min(platforms, Math.max(1, pf)) - 1) * span;
 
-  const x1 = pfX(arrPf);
-  const x2 = pfX(depPf);
-  const bridgeY = 34;
-  const deckY = 108;
+  const destPf = safeBackupPf ?? depPf;
+  const xStart = pfX(arrPf);
+  const xEnd = pfX(destPf);
+  const bridgeY = 44;
+  const platformY = 122;
+  const routeColor = safeBackupPf ? "#258f47" : "#14437a";
+  const midX = (xStart + xEnd) / 2;
 
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} width="100%" height="148" role="img" aria-label="Station Foot-Overbridge transfer path">
-      {/* Overhead FOB steel truss */}
-      <line x1={padX - 10} y1={bridgeY} x2={width - padX + 10} y2={bridgeY} stroke="#334155" strokeWidth="6" />
-      <text x={padX} y={18} fill="#98a6b8" fontSize="10" fontFamily="IBM Plex Mono, monospace">
-        FOOT-OVERBRIDGE SPAN · EST. TRANSFER WALK {walkMin} MIN
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      width="100%"
+      role="img"
+      aria-label="Railway platforms and overhead Foot-Overbridge walking route"
+      style={{ display: "block", width: "100%", height: "auto" }}
+    >
+      {/* Overhead Foot-Overbridge Girder Deck */}
+      <rect
+        x={padX - 18}
+        y={bridgeY - 10}
+        width={width - (padX - 18) * 2}
+        height={20}
+        rx={6}
+        fill="#e3e1da"
+        stroke="#c8c4b8"
+        strokeWidth="1"
+      />
+      <text
+        x={padX - 8}
+        y={20}
+        fontSize="11.5"
+        fontWeight="600"
+        fill="#49505e"
+      >
+        {lang === "hi"
+          ? "ऊपर वाला पुल (Foot-Overbridge · सीढ़ी / लिफ्ट)"
+          : "Overhead Foot-Overbridge (Stairs & Lift)"}
       </text>
 
-      {/* Platforms & Tracks */}
+      {/* Parallel Steel Railway Tracks & Sleepers along bottom */}
+      <line x1={padX - 18} y1={platformY + 34} x2={width - padX + 18} y2={platformY + 34} stroke="#b9b4a6" strokeWidth="2" />
+      <line x1={padX - 18} y1={platformY + 40} x2={width - padX + 18} y2={platformY + 40} stroke="#b9b4a6" strokeWidth="2" />
+      {Array.from({ length: 34 }, (_, i) => padX - 12 + i * 19).map((sx) => (
+        <line
+          key={sx}
+          x1={sx}
+          y1={platformY + 32}
+          x2={sx}
+          y2={platformY + 42}
+          stroke="#c8c4b8"
+          strokeWidth="2"
+        />
+      ))}
+
+      {/* Platforms & Stairwells */}
       {Array.from({ length: platforms }, (_, i) => i + 1).map((pf) => {
         const cx = pfX(pf);
         const isArr = pf === arrPf;
-        const isDep = pf === depPf;
-        const isFb = fallbackPf !== undefined && pf === fallbackPf && pf !== depPf;
-        const fill = isArr
-          ? "#f2c94c"
-          : isDep
-            ? "#e5484d"
-            : isFb
-              ? "#2ea043"
-              : "#1e293b";
+        const isBackup = safeBackupPf !== undefined && pf === safeBackupPf;
+        const isMissedDep = safeBackupPf !== undefined && pf === depPf && pf !== safeBackupPf;
+        const isDirectDep = safeBackupPf === undefined && pf === depPf;
+
+        const boxFill = isArr
+          ? "#f3c430"
+          : isBackup
+            ? "#258f47"
+            : isMissedDep
+              ? "#dc3e42"
+              : isDirectDep
+                ? "#14437a"
+                : "#ffffff";
+
+        const boxStroke = isArr ? "#14181f" : isBackup || isMissedDep || isDirectDep ? boxFill : "#c5c0b4";
+        const numFill = isBackup || isMissedDep || isDirectDep ? "#ffffff" : "#14181f";
+
         return (
-          <g key={pf}>
-            <line x1={cx} y1={bridgeY} x2={cx} y2={deckY} stroke="#1e293b" strokeWidth="2" strokeDasharray="3 3" />
-            <rect x={cx - 12} y={deckY} width={24} height={16} fill={fill} />
+          <g
+            key={pf}
+            style={{ cursor: "pointer" }}
+            onClick={() => onSelectPlatform(pf)}
+          >
+            {/* Staircase vertical column */}
+            <line
+              x1={cx}
+              y1={bridgeY + 10}
+              x2={cx}
+              y2={platformY - 6}
+              stroke="#cbc7bc"
+              strokeWidth="4"
+            />
+            <line
+              x1={cx}
+              y1={bridgeY + 10}
+              x2={cx}
+              y2={platformY - 6}
+              stroke="#ffffff"
+              strokeWidth="2"
+              strokeDasharray="3 3"
+            />
+
+            {/* Arriving blue train coach indicator above Pf */}
+            {isArr && (
+              <rect
+                x={cx - 16}
+                y={platformY - 18}
+                width={32}
+                height={10}
+                rx={3}
+                fill="#14437a"
+              />
+            )}
+
+            {/* Platform Deck Tile */}
+            <rect
+              x={cx - 16}
+              y={platformY - 4}
+              width={32}
+              height={26}
+              rx={6}
+              fill={boxFill}
+              stroke={boxStroke}
+              strokeWidth="1.5"
+            />
             <text
               x={cx}
-              y={deckY + 12}
+              y={platformY + 13}
               textAnchor="middle"
-              fontSize="9.5"
-              fontWeight="700"
-              fontFamily="IBM Plex Mono, monospace"
-              fill={isArr || isFb ? "#090c10" : "#edf2f7"}
+              fontSize="11.5"
+              fontWeight="600"
+              fill={numFill}
             >
               {pf}
             </text>
+
+            {/* Bottom role caption */}
             {isArr && (
-              <text x={cx} y={deckY + 30} textAnchor="middle" fontSize="9" fill="#f2c94c" fontFamily="IBM Plex Mono, monospace">
-                ARR
+              <text x={cx} y={height - 10} textAnchor="middle" fontSize="10.5" fontWeight="600" fill="#14181f">
+                {lang === "hi" ? "आगमन" : "You"}
               </text>
             )}
-            {isDep && (
-              <text x={cx} y={deckY + 30} textAnchor="middle" fontSize="9" fill="#ff8589" fontFamily="IBM Plex Mono, monospace">
-                LEG2
+            {isBackup && (
+              <text x={cx} y={height - 10} textAnchor="middle" fontSize="10.5" fontWeight="600" fill="#135c2a">
+                {lang === "hi" ? "सुरक्षित" : "Backup"}
               </text>
             )}
-            {isFb && (
-              <text x={cx} y={deckY + 30} textAnchor="middle" fontSize="9" fill="#6ee787" fontFamily="IBM Plex Mono, monospace">
-                ALT
+            {isDirectDep && !isArr && (
+              <text x={cx} y={height - 10} textAnchor="middle" fontSize="10.5" fontWeight="600" fill="#14437a">
+                {lang === "hi" ? "ट्रेन 2" : "Train 2"}
+              </text>
+            )}
+            {isMissedDep && !isArr && (
+              <text x={cx} y={height - 10} textAnchor="middle" fontSize="10.5" fontWeight="600" fill="#9e1c20">
+                {lang === "hi" ? "छूटेगी" : "Tight"}
               </text>
             )}
           </g>
         );
       })}
 
-      {/* Active passenger walk route over FOB */}
+      {/* Active Passenger Walking Path over the Bridge */}
       <polyline
-        points={`${x1},${deckY} ${x1},${bridgeY} ${x2},${bridgeY} ${x2},${deckY}`}
+        points={`${xStart},${platformY - 4} ${xStart},${bridgeY} ${xEnd},${bridgeY} ${xEnd},${platformY - 4}`}
         fill="none"
-        stroke="#f2c94c"
-        strokeWidth="3"
+        stroke={routeColor}
+        strokeWidth="4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
-      <circle cx={x1} cy={bridgeY} r="4" fill="#f2c94c" />
-      <circle cx={x2} cy={bridgeY} r="4" fill="#e5484d" />
+      <circle cx={xStart} cy={bridgeY} r="5" fill="#f3c430" stroke="#14181f" strokeWidth="1.5" />
+      <circle cx={xEnd} cy={bridgeY} r="5" fill={routeColor} stroke="#ffffff" strokeWidth="1.5" />
+
+      {/* Walk Duration Pill sitting right on the Bridge */}
+      {xStart !== xEnd && (
+        <g transform={`translate(${Math.min(width - 80, Math.max(80, midX))}, ${bridgeY})`}>
+          <rect x="-42" y="-12" width="84" height="22" rx="6" fill={routeColor} />
+          <text x="0" y="3" textAnchor="middle" fontSize="11" fontWeight="600" fill="#ffffff">
+            {lang === "hi" ? `${walkMin} मिनट पैदल` : `${walkMin} min walk`}
+          </text>
+        </g>
+      )}
+    </svg>
+  );
+}
+
+/* Uniform 18px 1.5-stroke Line Icons (Zero Emojis) */
+interface SpeechRecognitionLite {
+  lang: string;
+  interimResults: boolean;
+  onresult: ((ev: { results?: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+}
+
+function TrainIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="3" width="16" height="15" rx="3" />
+      <path d="M4 11h16" />
+      <path d="M12 3v8" />
+      <circle cx="8.5" cy="14.5" r="1" />
+      <circle cx="15.5" cy="14.5" r="1" />
+      <path d="M8 18l-2 3" />
+      <path d="M16 18l2 3" />
+    </svg>
+  );
+}
+
+function SpeakerIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+      <path d="M19 5a10 10 0 0 1 0 14" />
+    </svg>
+  );
+}
+
+function MicIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="9" y="2" width="6" height="11" rx="3" />
+      <path d="M5 10a7 7 0 0 0 14 0" />
+      <line x1="12" y1="17" x2="12" y2="22" />
+      <line x1="8" y1="22" x2="16" y2="22" />
+    </svg>
+  );
+}
+
+function PersonIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="7" r="4" />
+      <path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2" />
+    </svg>
+  );
+}
+
+function LuggageIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="6" y="7" width="12" height="13" rx="2" />
+      <path d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" />
+      <line x1="9" y1="20" x2="9" y2="22" />
+      <line x1="15" y1="20" x2="15" y2="22" />
+    </svg>
+  );
+}
+
+function FamilyIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="6" r="3" />
+      <path d="M3 21v-2a4 4 0 0 1 4-4h2a4 4 0 0 1 4 4v2" />
+      <circle cx="17" cy="9" r="2.5" />
+      <path d="M15 21v-1.5a3 3 0 0 1 3-3h1a3 3 0 0 1 3 3V21" />
+    </svg>
+  );
+}
+
+function ShieldIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <line x1="12" y1="8" x2="12" y2="12" />
+      <line x1="12" y1="16" x2="12.01" y2="16" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
+}
+
+function SlidersIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="4" y1="21" x2="4" y2="14" />
+      <line x1="4" y1="10" x2="4" y2="3" />
+      <line x1="12" y1="21" x2="12" y2="12" />
+      <line x1="12" y1="8" x2="12" y2="3" />
+      <line x1="20" y1="21" x2="20" y2="16" />
+      <line x1="20" y1="12" x2="20" y2="3" />
+      <line x1="1" y1="14" x2="7" y2="14" />
+      <line x1="9" y1="8" x2="15" y2="8" />
+      <line x1="17" y1="16" x2="23" y2="16" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
     </svg>
   );
 }
